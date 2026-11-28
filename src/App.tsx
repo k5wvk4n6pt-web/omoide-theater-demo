@@ -880,7 +880,7 @@ useEffect(()=>{
 
 
 const submissionSite='https://kiku-sotsuen-movie.th-1043.chatgpt.site/';
-const graduationArtwork = new URL('../fuji-graduation-opening.webp', import.meta.url).href;
+const graduationArtwork = new URL('../graduation-home-school.webp', import.meta.url).href;
 const editorTitle = new URL('../graduation-editor-title.jpeg', import.meta.url).href;
 const editorLandscape = import.meta.env.BASE_URL + 'artwork/graduation-editor-landscape.webp';
 const editorArtwork = import.meta.env.BASE_URL + 'artwork/graduation-editor-parts.webp';
@@ -890,7 +890,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 </header>:null}
 {step==='home'?<section className="graduationHome">
   <div className="graduationPoster">
-    <img className="graduationPosterCover" src={new URL('../graduation-home-school.webp', import.meta.url).href} width={1200} height={670} alt="令和9年 卒園式 思い出アルバム。桜と虹に囲まれたふじほいくえん。" fetchPriority="high"/>
+    <img className="graduationPosterCover" src={graduationArtwork} width={1200} height={670} alt="令和9年 卒園式 思い出アルバム。桜と虹に囲まれたふじほいくえん。" fetchPriority="high"/>
     <div className="graduationPosterMenu">
       <div className="graduationPosterMenuArtwork">
         <img className="graduationPosterCover graduationPosterMenuCover" src={new URL('../graduation-menu-lower.webp', import.meta.url).href} width={864} height={796} alt="写真や動画を集めて、かんたんに卒園ムービーが作れます。"/>
