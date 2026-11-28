@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
-import {clipGainValue,exportMovie} from './exportMovie';
+import {clipGainValue} from './audioVolume';
 import {mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
@@ -451,6 +451,7 @@ async function prepareVoiceMix(){
   await context.resume();
   const audio=await mixVideoAudio(context,mixVideos,mixMode);
   const duration=audio.duration;
+  const {exportMovie}=await import('./exportMovie');
   const {blob,extension}=await exportMovie({
    photos:[{url:imageUrl,kind:'image',duration,effect:'none'}],durations:[duration],
    opening:'none',endingStyle:'none',title:'',ending:'',sticker:'none',curtainColor:'red',aspect,
@@ -848,6 +849,7 @@ async function makeMovie(){
  }
  setPlaying(false);stopMusic();setExportError('');setExportProgress(0);setExporting(true);
  try{
+  const {exportMovie}=await import('./exportMovie');
   const {blob,extension}=await exportMovie({photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingMedia:openingClip,endingMedia:endingClip,title,ending,endingStyle,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,onProgress:setExportProgress});
   if(exportUrl.current)URL.revokeObjectURL(exportUrl.current);
   const url=URL.createObjectURL(blob);exportUrl.current=url;
@@ -888,10 +890,10 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 </header>:null}
 {step==='home'?<section className="graduationHome">
   <div className="graduationPoster">
-    <img className="graduationPosterCover" src={new URL('../graduation-home-school.webp', import.meta.url).href} width={1536} height={858} alt="令和9年 卒園式 思い出アルバム。桜と虹に囲まれたふじほいくえん。" fetchPriority="high"/>
+    <img className="graduationPosterCover" src={new URL('../graduation-home-school.webp', import.meta.url).href} width={1200} height={670} alt="令和9年 卒園式 思い出アルバム。桜と虹に囲まれたふじほいくえん。" fetchPriority="high"/>
     <div className="graduationPosterMenu">
       <div className="graduationPosterMenuArtwork">
-        <img className="graduationPosterCover" src={import.meta.env.BASE_URL+'artwork/graduation-menu.webp'} width={864} height={1536} alt="写真や動画を集めて、かんたんに卒園ムービーが作れます。"/>
+        <img className="graduationPosterCover graduationPosterMenuCover" src={new URL('../graduation-menu-lower.webp', import.meta.url).href} width={864} height={796} alt="写真や動画を集めて、かんたんに卒園ムービーが作れます。"/>
         <img className="graduationPosterChildren" src={new URL('../graduation-striped-children.webp', import.meta.url).href} width={675} height={261} alt="淡い水色と桜色のストライプの園服を着た4人の園児"/>
         <button type="button" className="graduationPosterAction graduationCreateAction" aria-label="ムービーを作る" disabled={draftBusy} onClick={newProject}><img src={new URL('../graduation-create-button.webp', import.meta.url).href} alt="" /></button>
         <a className="graduationPosterAction graduationSubmitAction" href={submissionSite} aria-label="写真・動画の提出"><img src={new URL('../graduation-submit-button.webp', import.meta.url).href} alt="" /></a>

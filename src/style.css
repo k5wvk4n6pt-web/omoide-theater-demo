@@ -151,10 +151,10 @@ input[type="file"][hidden]{display:none!important}
 .preview.square{aspect-ratio:1/1;max-width:min(100%,540px)}
 
 /* v5.9 album-specific assets: these are not the general photo-frame feature. */
-.previewFrame .albumCustomTitle{position:absolute;inset:0;z-index:12;background:url('../AB7615CA-AEB7-4DD6-9C97-061B612CF4ED.png') center/100% 100% no-repeat;display:flex;align-items:center;justify-content:center;pointer-events:none}
+.previewFrame .albumCustomTitle{position:absolute;inset:0;z-index:12;background:url('../album-title-artwork.webp') center/100% 100% no-repeat;display:flex;align-items:center;justify-content:center;pointer-events:none}
 .previewFrame .albumCustomTitle span{position:relative;max-width:65%;margin-left:5%;font-size:clamp(15px,3vw,34px);font-weight:700;color:#865b63;text-align:center;text-shadow:0 1px 2px #fff}
 
-.albumTurnTitlePage{background:url('../AB7615CA-AEB7-4DD6-9C97-061B612CF4ED.png') center/100% 100% no-repeat!important}
+.albumTurnTitlePage{background:url('../album-title-artwork.webp') center/100% 100% no-repeat!important}
 .previewFrame .albumCustomTitle span{position:absolute;top:30%;left:53%;margin:0;transform:translate(-50%,-50%);width:65%}
 .albumTurnPreviousPage{background:#fff3e5!important;position:relative;overflow:hidden}
 
@@ -371,6 +371,11 @@ input[type="file"][hidden]{display:none!important}
 .graduationPosterMenuArtwork {
   position: relative;
   margin-top: -85.65%;
+  aspect-ratio: 864/1536;
+}
+.graduationPosterMenuCover {
+  position: absolute;
+  bottom: 0;
 }
 .graduationPosterChildren {
   position: absolute;

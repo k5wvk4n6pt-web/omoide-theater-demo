@@ -1,6 +1,4 @@
-export function clipGainValue(volume:unknown):number {
- return typeof volume==='number'&&Number.isFinite(volume)?Math.max(0,Math.min(100,volume))/100:1;
-}
+import {clipGainValue} from './audioVolume';
 
 export type ExportPhoto={subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
 export type ExportOptions={photos:ExportPhoto[];durations:number[];title:string;ending:string;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
@@ -75,7 +73,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
  const endingArtwork = o.endingStyle === 'fuji_graduation'
   ? await loadImage(new URL('../fuji-graduation-ending.jpeg', import.meta.url).href)
   : null;
- const albumTitle=o.opening==='album'?await loadImage(import.meta.env.BASE_URL + 'AB7615CA-AEB7-4DD6-9C97-061B612CF4ED.png').catch(()=>null):null;
+ const albumTitle=o.opening==='album'?await loadImage(new URL('../album-title-artwork.webp', import.meta.url).href).catch(()=>null):null;
  const imgs: (HTMLImageElement | ImageBitmap | null)[] = [];
  for (const [index, photo] of o.photos.entries()) {
   if (photo.kind === 'video') {
