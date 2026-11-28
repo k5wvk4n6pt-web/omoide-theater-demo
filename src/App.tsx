@@ -879,11 +879,12 @@ useEffect(()=>{
 
 const submissionSite='https://kiku-sotsuen-movie.th-1043.chatgpt.site/';
 const graduationArtwork = new URL('../fuji-graduation-opening.webp', import.meta.url).href;
+const editorTitle = new URL('../graduation-editor-title.jpeg', import.meta.url).href;
 const editorLandscape = import.meta.env.BASE_URL + 'artwork/graduation-editor-landscape.webp';
 const editorArtwork = import.meta.env.BASE_URL + 'artwork/graduation-editor-parts.webp';
 return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {step!=='home'?<header className="graduationEditorHeader">
-  <img src={editorLandscape} width={551} height={1536} alt="卒園ムービー。みんなの思い出を、ひとつに。"/>
+  <img src={editorTitle} width={1536} height={955} alt="卒園ムービー。みんなの思い出を、ひとつに。"/>
 </header>:null}
 {step==='home'?<section className="graduationHome">
   <div className="graduationPoster">

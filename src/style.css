@@ -202,9 +202,8 @@ input[type="file"][hidden]{display:none!important}
   border: 0;
   border-radius: 0;
 }
-.theaterEditor > .graduationEditorHeader {aspect-ratio:551/211;background:#bce9ff}
+.theaterEditor > .graduationEditorHeader {aspect-ratio:1536/733;background:#a9ce27}
 .theaterEditor > .graduationEditorFooter {aspect-ratio:551/144;background:#fff2f7}
-.graduationEditorHeader img,
 .graduationEditorFooter img,
 .illustratedEditSteps button img {
   position:absolute;
@@ -213,20 +212,14 @@ input[type="file"][hidden]{display:none!important}
   height:auto;
   pointer-events:none;
 }
-.graduationEditorHeader img,
+.graduationEditorHeader img {
+  display:block;
+  width:100%;
+  height:100%;
+  object-fit:cover;
+  object-position:bottom;
+}
 .graduationEditorFooter img {width:100%;left:0}
-.graduationEditorHeader img {top:0}
-.graduationEditorHeader::after {
-  position:absolute;
-  inset:87% 0 0;
-  content:"";
-  background:linear-gradient(to bottom, transparent, #a9ce27 70%);
-  pointer-events:none;
-}
-.graduationEditorHeader img {clip-path:inset(0 0 87.955729% 0)}
-.theaterEditor > .graduationEditorHeader {
-  background:linear-gradient(to bottom, #bce9ff 79%, #a9ce27 88%);
-}
 .graduationEditorFooter img {bottom:0}
 .graduationEditorVersion {
   position:absolute;
