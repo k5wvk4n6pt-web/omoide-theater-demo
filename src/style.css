@@ -372,6 +372,17 @@ input[type="file"][hidden]{display:none!important}
   position: relative;
   margin-top: -85.65%;
 }
+.graduationPosterChildren {
+  position: absolute;
+  inset-inline-start: 14.13%;
+  bottom: 4.13%;
+  width: 71.73%;
+  height: auto;
+  pointer-events: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 6% 86%, transparent),
+    linear-gradient(to right, transparent, #000 3% 97%, transparent);
+  mask-composite: intersect;
+}
 .graduationPoster .graduationPosterAction {
   position: absolute;
   inset-inline: 8.3%;
