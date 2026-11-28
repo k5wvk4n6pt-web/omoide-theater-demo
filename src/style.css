@@ -376,6 +376,15 @@ input[type="file"][hidden]{display:none!important}
   background: transparent;
   touch-action: manipulation;
 }
+.graduationPosterAction img {
+  position: absolute;
+  inset: -4% -1.5%;
+  width: 103%;
+  height: 108%;
+  pointer-events: none;
+}
+.graduationPosterAction:active img,
+.graduationPosterAction:disabled img {filter: brightness(.9)}
 .graduationCreateAction {top:58.8%}
 .graduationSubmitAction {top:67.6%}
 .graduationPoster .graduationPosterAction:active {background:#50001c24}
