@@ -365,6 +365,13 @@ input[type="file"][hidden]{display:none!important}
   width: 100%;
   height: auto;
 }
+.graduationPosterMenu {
+  overflow: hidden;
+}
+.graduationPosterMenuArtwork {
+  position: relative;
+  margin-top: -85.65%;
+}
 .graduationPoster .graduationPosterAction {
   position: absolute;
   inset-inline: 8.3%;

@@ -888,9 +888,14 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 </header>:null}
 {step==='home'?<section className="graduationHome">
   <div className="graduationPoster">
-    <img className="graduationPosterCover" src={import.meta.env.BASE_URL+'artwork/graduation-menu.webp'} width={864} height={1536} alt="令和9年 卒園式 思い出アルバム。桜と虹に囲まれたふじほいくえん。" fetchPriority="high"/>
-    <button type="button" className="graduationPosterAction graduationCreateAction" aria-label="ムービーを作る" disabled={draftBusy} onClick={newProject}><img src={new URL('../graduation-create-button.webp', import.meta.url).href} alt="" /></button>
-    <a className="graduationPosterAction graduationSubmitAction" href={submissionSite} aria-label="写真・動画の提出"><img src={new URL('../graduation-submit-button.webp', import.meta.url).href} alt="" /></a>
+    <img className="graduationPosterCover" src={new URL('../graduation-home-school.webp', import.meta.url).href} width={1536} height={858} alt="令和9年 卒園式 思い出アルバム。桜と虹に囲まれたふじほいくえん。" fetchPriority="high"/>
+    <div className="graduationPosterMenu">
+      <div className="graduationPosterMenuArtwork">
+        <img className="graduationPosterCover" src={import.meta.env.BASE_URL+'artwork/graduation-menu.webp'} width={864} height={1536} alt="写真や動画を集めて、かんたんに卒園ムービーが作れます。"/>
+        <button type="button" className="graduationPosterAction graduationCreateAction" aria-label="ムービーを作る" disabled={draftBusy} onClick={newProject}><img src={new URL('../graduation-create-button.webp', import.meta.url).href} alt="" /></button>
+        <a className="graduationPosterAction graduationSubmitAction" href={submissionSite} aria-label="写真・動画の提出"><img src={new URL('../graduation-submit-button.webp', import.meta.url).href} alt="" /></a>
+      </div>
+    </div>
   </div>
   {projects.length>0?<div className="draftBox"><h3>📁 保存した作品（{projects.length}件）</h3><div className="projectList">{projects.map(p=><div className="projectCard" key={p.id}>{thumbUrls[p.id]?<img src={thumbUrls[p.id]} alt="作品の表紙"/>:<div className="projectFallback">🎬</div>}<div className="projectDetail"><strong>{p.title}</strong><small>{p.photoCount}枚 · {new Date(p.savedAt).toLocaleString('ja-JP')}</small><div className="projectButtons"><button onClick={()=>restoreProject(p.id)} disabled={draftBusy}>編集する</button><button onClick={()=>copyProject(p.id)} disabled={draftBusy}>複製</button><button onClick={()=>eraseProject(p.id)} disabled={draftBusy}>削除</button></div></div></div>)}</div></div>:null}{draftInfo?<p className="note" role="status">{draftInfo}</p>:null}</section>:null}
 {step==='edit'?<section className="panel"><div className="sectionHeading"><h2>ムービーを作成</h2></div><nav className="editSteps illustratedEditSteps" aria-label="編集の手順">{([['opening','① オープニング'],['main','② 本編'],['ending','③ エンディング'],['finish','④ 完成・保存']] as const).map(([key,label])=><button key={key} className={editPage===key?'active':''} aria-label={label} data-step={key} aria-current={editPage===key?'step':undefined} onClick={()=>{setPlaying(false);setScrubbing(false);setEditPage(key)}}><img src={editorArtwork} alt="" width={1536} height={1024}/></button>)}</nav>{editPage!=='opening'?<div className="actions" role="group" aria-label="写真・動画の追加">
