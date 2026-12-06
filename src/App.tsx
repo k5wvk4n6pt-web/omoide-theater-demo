@@ -240,19 +240,22 @@ function setPreviewClipVolume(volume:unknown,activate=false){
   setClipVolumeError('この動画の音量を調整した音声を読み込めませんでした。');
  });
 }
-const dragRef=useRef<{x:number;y:number;startX:number;startY:number;kind:'photo'|'caption';width:number;height:number}|null>(null);
+const dragRef=useRef<{x:number;y:number;startX:number;startY:number;kind:'photo'|'caption'|'nameplate';width:number;height:number}|null>(null);
 const touchesRef=useRef<Map<number,{x:number;y:number}>>(new Map());
 const pinchRef=useRef<{distance:number;zoom:number}|null>(null);
 const gestureStartRef=useRef<Photo[]|null>(null);
-function beginDrag(e:React.PointerEvent<HTMLElement>,kind:'photo'|'caption'){
+const [movingNameplate,setMovingNameplate]=useState(false);
+function beginDrag(e:React.PointerEvent<HTMLElement>,kind:'photo'|'caption'|'nameplate'){
  if(playing||!current)return;
+ if(kind==='nameplate'&&(!current.nameplate||touchesRef.current.size))return;
  e.preventDefault();e.stopPropagation();
  const rect=e.currentTarget.closest('.previewFrame')?.getBoundingClientRect();
  if(!rect)return;
  if(!gestureStartRef.current)gestureStartRef.current=photos;
  touchesRef.current.set(e.pointerId,{x:e.clientX,y:e.clientY});
  if(touchesRef.current.size===1){
-  dragRef.current={x:e.clientX,y:e.clientY,startX:kind==='photo'?(current.offsetX??0):(current.captionX??50),startY:kind==='photo'?(current.offsetY??0):(current.captionY??83),kind,width:rect.width,height:rect.height};
+  if(kind==='nameplate')setMovingNameplate(true);
+  dragRef.current={x:e.clientX,y:e.clientY,startX:kind==='photo'?(current.offsetX??0):(kind==='nameplate'?current.nameplate?.x??50:current.captionX??50),startY:kind==='photo'?(current.offsetY??0):(kind==='nameplate'?current.nameplate?.y??88:current.captionY??83),kind,width:rect.width,height:rect.height};
  }else if(kind==='photo'&&touchesRef.current.size===2){
   const [a,b]=Array.from(touchesRef.current.values());
   pinchRef.current={distance:Math.hypot(a.x-b.x,a.y-b.y),zoom:current.zoom??1};
@@ -274,10 +277,17 @@ function moveDrag(e:React.PointerEvent<HTMLElement>){
  const d=dragRef.current;if(!d)return;
  const dx=(e.clientX-d.x)/d.width*100,dy=(e.clientY-d.y)/d.height*100;
  if(d.kind==='photo')setPhotos(p=>p.map((x,i)=>i===selected?{...x,offsetX:clamp(d.startX+dx,-60,60),offsetY:clamp(d.startY+dy,-60,60)}:x));
+ else if(d.kind==='nameplate'){
+  const snap=(value:number,min:number,max:number)=>Math.abs(value-50)<=2?50:clamp(value,min,max);
+  const halfWidth=nameplateWidth/2,halfHeight=halfWidth*d.width/(nameplateRatio*d.height);
+  const x=snap(d.startX+dx,halfWidth,100-halfWidth);
+  const y=snap(d.startY+dy,halfHeight,100-halfHeight);
+  setPhotos(p=>p.map((photo,i)=>i===selected&&photo.nameplate?{...photo,nameplate:{...photo.nameplate,x,y}}:photo));
+ }
  else setPhotos(p=>p.map((x,i)=>i===selected?{...x,captionX:clamp(d.startX+dx,5,95),captionY:clamp(d.startY+dy,8,92)}:x));
 }
 function endDrag(e?:React.PointerEvent<HTMLElement>){
- if(e)touchesRef.current.delete(e.pointerId);
+ if(e&&!touchesRef.current.delete(e.pointerId))return;
  if(touchesRef.current.size===1){
   pinchRef.current=null;
   const remaining=Array.from(touchesRef.current.values())[0];
@@ -286,8 +296,12 @@ function endDrag(e?:React.PointerEvent<HTMLElement>){
   return;
  }
  if(touchesRef.current.size>0)return;
+ if(dragRef.current?.kind==='nameplate')setMovingNameplate(false);
  dragRef.current=null;pinchRef.current=null;
- if(gestureStartRef.current){setUndoStack(stack=>[...stack.slice(-19),gestureStartRef.current!]);setRedoStack([]);gestureStartRef.current=null}
+ const before=gestureStartRef.current;
+ gestureStartRef.current=null;
+ if(before&&before!==photos){setUndoStack(stack=>[...stack.slice(-19),before]);setRedoStack([])}
+
 }
 
 const musicInput=useRef<HTMLInputElement>(null);
@@ -1036,7 +1050,10 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {!titleCardStill&&(!playing||phase==='photos')&&shownSticker!=='none'?<div className="previewSticker" aria-hidden="true">{symbols[shownSticker]}</div>:null}
 {!titleCardStill&&activeSubtitle&&(!playing||phase==='photos')?<div className="timedSubtitle" style={{color:activePhoto.subtitleColor??'#ffffff',fontSize:(activePhoto.subtitleSize??22)+'px',WebkitTextStroke:'0.5px '+(activePhoto.subtitleOutline??'#202020'),textShadow:'-1px -1px 0 '+(activePhoto.subtitleOutline??'#202020')+', 1px 1px 0 '+(activePhoto.subtitleOutline??'#202020')}}>{activeSubtitle.text}</div>:null}
 {!titleCardStill&&activePhoto?.caption&&(!playing||phase==='photos')?<div key={activePhoto.id+'-'+sceneKey} className={'photoCaption '+(editTool==='text'?'draggableCaption':'')+(playing&&phase==='photos'?' captionMotion-'+(activePhoto.captionMotion??'none'):'')} style={{left:(activePhoto.captionX??50)+'%',top:(activePhoto.captionY??83)+'%',bottom:'auto',right:'auto',fontFamily:activePhoto.captionFont==='cursive'?'Yomogi, cursive':activePhoto.captionFont??'sans-serif',color:activePhoto.captionColor??'#ffffff',fontSize:(activePhoto.captionSize??22)+'px',fontWeight:activePhoto.captionWeight??700,textShadow:'none',background:activePhoto.captionBackground?'rgba(0,0,0,.58)':'transparent'}} onPointerDown={e=>{if(!scrubbing&&editTool==='text')beginDrag(e,'caption')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>{activePhoto.captionOutline?<span aria-hidden="true" className="captionOutlineLayer" style={{WebkitTextStroke:((activePhoto.captionWeight??700)>=900?'3.2px ':(activePhoto.captionWeight??700)>=700?'2.2px ':'1.2px ')+(activePhoto.captionOutlineColor??'#222222')}}>{activePhoto.caption}</span>:null}<span className="captionFillLayer" style={{WebkitTextStroke:(activePhoto.captionWeight??700)>=900?'1.35px '+(activePhoto.captionColor??'#ffffff'):(activePhoto.captionWeight??700)>=700?'.65px '+(activePhoto.captionColor??'#ffffff'):'0px transparent',paintOrder:'stroke fill'}}>{activePhoto.caption}</span></div>:null}
-{visibleNameplate?<div className="photoNameplate" style={{left:visibleNameplate.x+'%',top:visibleNameplate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio,color:nameplateInk}}>
+{movingNameplate&&editTool==='nameplate'&&!playing?<div className="nameplateCenterGuide" aria-hidden="true"/>:null}
+{visibleNameplate?<div className={'photoNameplate'+(!playing&&!scrubbing&&editPage==='main'&&editTool==='nameplate'?' movable':'')}
+ onPointerDown={e=>{if(!scrubbing&&editPage==='main'&&editTool==='nameplate')beginDrag(e,'nameplate')}}
+ onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} style={{left:visibleNameplate.x+'%',top:visibleNameplate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio,color:nameplateInk}}>
  <img src={nameplateArtwork[visibleNameplate.color]} alt=""/>
  <span style={{fontSize:nameplateTextSize(visibleNameplate.text)+'cqw'}}>{visibleNameplate.text}</span>
 </div>:null}
@@ -1065,8 +1082,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
   <option value="none">なし</option><option value="pink">ピンク</option><option value="blue">水色</option>
  </select></label>
  {current.nameplate?<><label>名前<input type="text" value={current.nameplate.text} maxLength={24} onChange={e=>update(selected,{nameplate:{...current.nameplate!,text:e.currentTarget.value}})}/></label>
- <label>左右の位置<input type="range" min="18" max="82" value={current.nameplate.x} onChange={e=>update(selected,{nameplate:{...current.nameplate!,x:Number(e.currentTarget.value)}})}/></label>
- <label>上下の位置<input type="range" min="7" max="93" value={current.nameplate.y} onChange={e=>update(selected,{nameplate:{...current.nameplate!,y:Number(e.currentTarget.value)}})}/></label></>:null}
+ <small>プレビューのネームプレートを指で動かすと、位置を調整できます。</small></>:null}
 </div>:null}
 {editTool==='subtitles'?<div className="subtitleEditor"><h4>字幕（この写真・動画）</h4><label>表示を確認する位置：{subtitleTime.toFixed(1)}秒<input type="range" min="0" max={Math.max(1,current.duration)} step="0.1" value={Math.min(subtitleTime,current.duration)} onChange={e=>setSubtitleTime(Number(e.target.value))}/></label>{(current.subtitles??[]).map(c=><div className="subtitleCue" key={c.id}><label>字幕<input value={c.text} placeholder="字幕を入力" onChange={e=>update(selected,{subtitles:(current.subtitles??[]).map(x=>x.id===c.id?{...x,text:e.target.value}:x)})}/></label><div className="subtitleTimes"><label>開始（秒）<input type="number" min="0" max={current.duration} step="0.1" value={c.start} onChange={e=>update(selected,{subtitles:(current.subtitles??[]).map(x=>x.id===c.id?{...x,start:Math.min(current.duration,Math.max(0,Number(e.target.value)))}:x)})}/></label><label>終了（秒）<input type="number" min="0" max={current.duration} step="0.1" value={c.end} onChange={e=>update(selected,{subtitles:(current.subtitles??[]).map(x=>x.id===c.id?{...x,end:Math.min(current.duration,Math.max(0,Number(e.target.value)))}:x)})}/></label></div><button className="small" onClick={()=>update(selected,{subtitles:(current.subtitles??[]).filter(x=>x.id!==c.id)})}>この字幕を削除</button></div>)}<button onClick={()=>{const start=Math.min(Math.max(0,subtitleTime),Math.max(0,current.duration-1));update(selected,{subtitles:[...(current.subtitles??[]),{id:id(),text:'',start:Math.round(start*10)/10,end:Math.min(current.duration,Math.round((start+3)*10)/10)}]})}}>＋ 字幕を追加</button><label>字幕の色<input type="color" value={current.subtitleColor??'#ffffff'} onChange={e=>update(selected,{subtitleColor:e.target.value})}/></label><label>字幕サイズ：{current.subtitleSize??22}px<input type="range" min="12" max="42" value={current.subtitleSize??22} onChange={e=>update(selected,{subtitleSize:Number(e.target.value)})}/></label><label>縁取り色<input type="color" value={current.subtitleOutline??'#202020'} onChange={e=>update(selected,{subtitleOutline:e.target.value})}/></label></div>:null}
 {editTool==='text'?<div className="captionControls"><label>写真に表示する文字（プレビューで移動できます）<input value={current.caption??''} onChange={e=>update(selected,{caption:e.target.value})} placeholder="例：みんなと過ごした毎日"/></label><label>フォント<select value={current.captionFont??'sans-serif'} onChange={e=>update(selected,{captionFont:e.target.value})}><option value="sans-serif">ゴシック</option><option value="serif">明朝</option><option value="Yomogi, cursive">手書き風（やわらか）</option><option value="Zen Kurenaido, cursive">手書き風（すっきり）</option><option value="monospace">タイプライター</option></select></label><label>文字色<input type="color" value={current.captionColor??'#ffffff'} onChange={e=>update(selected,{captionColor:e.target.value})}/></label><label>文字の太さ<select value={current.captionWeight??700} onChange={e=>update(selected,{captionWeight:Number(e.target.value)})}><option value={400}>標準</option><option value={700}>太字</option><option value={900}>極太</option></select></label><label>文字サイズ：{current.captionSize??22}px<input type="range" min="12" max="52" value={current.captionSize??22} onChange={e=>update(selected,{captionSize:Number(e.target.value)})}/></label><label className="inlineOption"><input type="checkbox" checked={current.captionOutline??false} onChange={e=>update(selected,{captionOutline:e.target.checked})}/> 文字に縁取りを付ける</label>{current.captionOutline?<label>縁取りの色<input type="color" value={current.captionOutlineColor??'#222222'} onChange={e=>update(selected,{captionOutlineColor:e.target.value})}/></label>:null}<label className="inlineOption"><input type="checkbox" checked={current.captionBackground??false} onChange={e=>update(selected,{captionBackground:e.target.checked})}/> 文字の後ろに半透明の背景</label><label>文字の登場演出<select value={current.captionMotion??'none'} onChange={e=>update(selected,{captionMotion:e.target.value as Photo['captionMotion']})}><option value="none">なし</option><option value="fade">ふわっと現れる</option><option value="rise">下から現れる</option><option value="slide">横から流れる</option></select></label></div>:null}

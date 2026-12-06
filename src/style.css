@@ -567,3 +567,18 @@ input[type="file"][hidden]{display:none!important}
  white-space:nowrap;
  font:700 9cqw/1 sans-serif;
 }
+
+.photoNameplate.movable {pointer-events:auto;touch-action:none;cursor:grab;user-select:none}
+.photoNameplate.movable:active {cursor:grabbing}
+.photoNameplate.movable img {pointer-events:none}
+.nameplateCenterGuide {position:absolute;inset:0;z-index:6;pointer-events:none}
+.nameplateCenterGuide::before,.nameplateCenterGuide::after {
+ content:"";
+ position:absolute;
+ border-color:#fff;
+ border-style:dashed;
+ border-width:0;
+ filter:drop-shadow(0 0 1px #302037) drop-shadow(0 0 1px #302037);
+}
+.nameplateCenterGuide::before {left:50%;top:0;bottom:0;border-left-width:1px}
+.nameplateCenterGuide::after {top:50%;left:0;right:0;border-top-width:1px}
