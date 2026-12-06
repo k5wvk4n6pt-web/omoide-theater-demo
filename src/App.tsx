@@ -1,7 +1,7 @@
 import {endingTransitions,readEndingTransition} from './endingTransition';
 import type {EndingTransition} from './endingTransition';
 import {pageTurnVideoLead} from './pageTurn';
-import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize} from './nameplate';
+import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize,nameplateTextCenter} from './nameplate';
 import type {Nameplate} from './nameplate';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
@@ -1115,7 +1115,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  onPointerDown={e=>{if(!scrubbing&&editPage==='main'&&editTool==='nameplate')beginDrag(e,'nameplate')}}
  onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} style={{left:visibleNameplate.x+'%',top:visibleNameplate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio,color:nameplateInk}}>
  <img src={nameplateArtwork[visibleNameplate.color]} alt=""/>
- <span style={{fontSize:nameplateTextSize(visibleNameplate.text)+'cqw'}}>{visibleNameplate.text}</span>
+ <span style={{fontSize:nameplateTextSize(visibleNameplate.text)+'cqw',top:nameplateTextCenter[visibleNameplate.color]*100+'%'}}>{visibleNameplate.text}</span>
 </div>:null}
 {showOpening && opening==='fuji_graduation' ? <img className="openingTitleArtwork" src={graduationArtwork} alt="令和9年 卒園式 思い出アルバム"/> : null}
 {showOpening&&opening!=='curtain'&&opening!=='album'&&opening!=='fuji_graduation'&&opening!=='none'&&opening!=='upload'?<div key={'opening-'+sceneKey} className={'openingOverlay opening-'+opening}>{(['gold_light','floral_wedding','sakura_tunnel','balloon_party','starry_story','retro_cinema'].includes(opening))?<><div className="openingPhotoBackground" style={{backgroundImage:`url(${import.meta.env.BASE_URL}${opening}.png)`}}/><div className={"openingPhotoParticles"+(opening==='sakura_tunnel'?" sakuraPetalParticles":"")} aria-hidden="true">{Array.from({length:14},(_,i)=><span key={i} style={{left:(i*37%97)+'%',top:(i*23%91)+'%',animationDelay:-(i*.43)+'s'}}>{opening==='sakura_tunnel'?' ':opening==='balloon_party'?'🎈':opening==='floral_wedding'?'✿':opening==='retro_cinema'?'✦':opening==='starry_story'?'✧':'✦'}</span>)}</div></>:null}{opening==='countdown'?(!openingStill||!title.trim())&&<div className="countdownDial" aria-label="3、2、1とカウントダウン"><span className="countdownNumber countdownThree">3</span><span className="countdownNumber countdownTwo">2</span><span className="countdownNumber countdownOne">1</span><span className="countdownSweep"/></div>:<div className="openingOrnaments" aria-hidden="true">{opening==='sparkle'?'✦ ✧ ✨ ✦ ✧':opening==='sakura'?'🌸 🌸 🌸 🌸':opening==='rainbow'?'🌈 ☁️ ☁️':'✧'}</div>}<div className="openingHeading">{title}</div></div>:null}

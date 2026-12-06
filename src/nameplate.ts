@@ -6,6 +6,7 @@ export const nameplateArtwork = {
 };
 export const nameplateWidth = 36;
 export const nameplateRatio = 870 / 156;
+export const nameplateTextCenter = {pink: .53, blue: .48};
 export const nameplateInk = '#684533';
 
 export function nameplateTextSize(text: string) {

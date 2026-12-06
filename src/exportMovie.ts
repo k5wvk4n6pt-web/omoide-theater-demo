@@ -1,6 +1,6 @@
 import type {EndingTransition} from './endingTransition';
 import {PAGE_TURN_SECONDS,pageTurnVideoLead} from './pageTurn';
-import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize} from './nameplate';
+import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize,nameplateTextCenter} from './nameplate';
 import type {Nameplate} from './nameplate';
 import {clipGainValue} from './audioVolume';
 
@@ -115,7 +115,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
   ctx.fillStyle=nameplateInk;
   ctx.textAlign='center';
   ctx.textBaseline='middle';
-  ctx.fillText(plate.text,x,y-height*.035,width*.64);
+  ctx.fillText(plate.text,x,y+height*(nameplateTextCenter[plate.color]-.5),width*.64);
   ctx.restore();
  }
  const videos=await Promise.all(o.photos.map(async p=>{
