@@ -341,7 +341,7 @@ const photosRef=useRef<Photo[]>([]);
 useEffect(()=>{photosRef.current=photos},[photos]);
 useEffect(()=>()=>{photosRef.current.forEach(p=>URL.revokeObjectURL(p.url))},[]);
 useEffect(()=>()=>{if(audioFile)URL.revokeObjectURL(audioFile.url)},[audioFile]);
-useEffect(()=>{if(bgmMaster.current)bgmMaster.current.gain.value=volume/100},[volume]);
+useEffect(()=>{if(bgmMaster.current)bgmMaster.current.gain.value=previewBgmPaused.current?0:volume/100},[volume]);
 useEffect(()=>{
  const active=activeSwitchGain.current;
  const track=active&&musicSwitches.find(m=>m.id===active.id);
@@ -646,7 +646,7 @@ function previewAudioContext(){
  if(soundCtx.current&&bgmMaster.current)return {ctx:soundCtx.current,master:bgmMaster.current};
  const ctx=new AudioContext();
  const master=ctx.createGain();
- master.gain.value=volume/100;
+ master.gain.value=previewBgmPaused.current?0:volume/100;
  master.connect(ctx.destination);
  soundCtx.current=ctx;
  bgmMaster.current=master;
@@ -687,7 +687,7 @@ function playMusic(elapsed=0){
  if(bgm==='file'&&!audioFile){setMusicError('先に音楽ファイルを選んでください');return}
  try{
   const {ctx,master}=previewAudioContext();
-  if(!previewBgmPaused.current)void ctx.resume().catch(musicPlaybackError);
+  if(ctx.state!=='running')void ctx.resume().catch(musicPlaybackError);
   if(bgm==='file'&&audioFile){
    void playPreviewAudio(audioFile.url,bgmOffset+elapsed);
    return;
@@ -697,7 +697,7 @@ function playMusic(elapsed=0){
   const bright=[392,493.88,587.33,783.99,659.25,587.33,493.88,523.25];
   const notes=bgm==='gentle'?gentle:bright;
   let index=Math.floor(elapsed/(bgm==='gentle'?1.3:.85));
-  const note=()=>{if(ctx.state==='closed'||previewBgmPaused.current)return;const osc=ctx.createOscillator(),gain=ctx.createGain();
+  const note=()=>{if(ctx.state==='closed')return;const osc=ctx.createOscillator(),gain=ctx.createGain();
    osc.type=bgm==='gentle'?'sine':'triangle';osc.frequency.value=notes[index++%notes.length];
    const t=ctx.currentTime;gain.gain.setValueAtTime(0.0001,t);gain.gain.exponentialRampToValueAtTime(.10,t+.12);gain.gain.exponentialRampToValueAtTime(.0001,t+1.1);
    osc.connect(gain);gain.connect(output);osc.start(t);osc.stop(t+1.12);
@@ -706,10 +706,8 @@ function playMusic(elapsed=0){
 }
 function syncPreviewBgm(pause:boolean){
  previewBgmPaused.current=pause;
- if(soundCtx.current){
-  if(pause)void soundCtx.current.suspend();
-  else void soundCtx.current.resume();
- }
+ const master=bgmMaster.current;
+ if(master)master.gain.value=pause?0:volume/100;
 }
 useEffect(()=>{
  const video=previewVideo.current;
