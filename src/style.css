@@ -585,3 +585,49 @@ input[type="file"][hidden]{display:none!important}
 
 .albumFullPageTurn > .underlayClip {position:absolute;inset:0;overflow:hidden;background:#1c1425}
 .albumFullPageTurn > .underlayClip > img {width:100%;height:100%;object-fit:contain}
+
+.frameTargetGrid {
+ display:grid;
+ grid-template-columns:repeat(auto-fill,minmax(min(100%,64px),1fr));
+ gap:.45rem;
+ max-height:16rem;
+ overflow:auto;
+ padding:.2rem;
+}
+.frameTargetGrid .frameTarget {
+ position:relative;
+ display:grid;
+ gap:.2rem;
+ min-width:0;
+ margin:0;
+ padding:.25rem;
+ border:1px solid #e0d4df;
+ border-radius:.6rem;
+ background:#fff;
+ cursor:pointer;
+}
+.frameTargetGrid .frameTarget:has(input:checked) {border-color:#8c4875;background:#f8e9f2}
+.frameTargetGrid .frameTarget > img,
+.frameTargetGrid .frameTarget > .videoThumb {
+ display:block;
+ width:100%;
+ height:auto;
+ aspect-ratio:1;
+ object-fit:cover;
+ border-radius:.35rem;
+}
+.frameTargetGrid .frameTarget > input[type="checkbox"] {
+ position:absolute;
+ z-index:1;
+ top:.45rem;
+ left:.45rem;
+ width:1.05rem;
+ height:1.05rem;
+ margin:0;
+ padding:0;
+ accent-color:#8c4875;
+}
+.frameTargetGrid .frameTarget > span {
+ text-align:center;
+ font-size:.875rem;
+}
