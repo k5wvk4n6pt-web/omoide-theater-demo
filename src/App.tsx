@@ -15,7 +15,7 @@ const cardFileId=(side:CardSide)=>'title-card:'+side;
 
 type SubtitleCue={id:string;text:string;start:number;end:number};
 type MusicSwitch={id:string;name:string;url:string;seconds:number;start:number;anchor:'time'|'photo';photoId?:string;offset:number;volume:number;fade:number};
-type Photo={nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
+type Photo={pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
 const id=()=>Math.random().toString(36).slice(2);
 function VoiceTrimEditor({clip,disabled,onChange}:{clip:VoiceMixClip;disabled:boolean;onChange:(clip:VoiceMixClip)=>void}){
  const player=useRef<HTMLVideoElement>(null);
@@ -790,7 +790,7 @@ function startPreview(){
  const clip=nextPhase==='photos'?photos[nextIndex]:card;
  const lead=nextPhase==='photos'?videoLeads[nextIndex]??0:0;
  stopMusic();
- const pause=pauseBgmDuringVideo&&clip?.kind==='video';
+ const pause=(nextPhase==='photos'&&photos[nextIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&clip?.kind==='video');
  previewBgmPaused.current=pause;
  if(bgm!=='none'||orderedSwitches.length){
   try{void previewAudioContext().ctx.resume().catch(musicPlaybackError)}catch(error){musicPlaybackError(error)}
@@ -986,10 +986,11 @@ function importMusic(files:FileList|null){
  probe.onerror=()=>{URL.revokeObjectURL(url);setMusicError('音楽ファイルを読み取れませんでした')};
 }
 useEffect(()=>{if(!playing)stopMusic()},[playing]);
+const pauseBgmForScene=(phase==='photos'&&photos[playIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&playingVideo);
 useEffect(()=>{
  if(!playing){previewBgmPaused.current=false;return;}
- syncPreviewBgm(pauseBgmDuringVideo&&playingVideo);
-},[playing,playingVideo,pauseBgmDuringVideo]);
+ syncPreviewBgm(pauseBgmForScene);
+},[playing,pauseBgmForScene]);
 
 
 const submissionSite='https://kiku-sotsuen-movie.th-1043.chatgpt.site/';
@@ -1095,6 +1096,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
 {editPage==='main'?<><h3>写真の並び順</h3><div className="strip">{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current&&<div className="editor"><h3>選択中の{current.kind==='video'?'動画':'写真'}：{selected+1}番目</h3>
 
+<label className="inlineOption"><input type="checkbox" checked={current.pauseBgm===true} onChange={e=>update(selected,{pauseBgm:e.currentTarget.checked})}/> このページではBGMを止める</label>
 {editTool?<div className="photoToolPanel">
 {editTool==='nameplate'?<div className="nameplateEditor">
  <label>ネームプレート<select value={current.nameplate?.color??'none'} onChange={e=>{
