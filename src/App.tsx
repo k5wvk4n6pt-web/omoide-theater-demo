@@ -557,11 +557,27 @@ function importSelectedMedia(event:ChangeEvent<HTMLInputElement>){
  void addPhotos(input.files);
  input.value='';
 }
-function remove(i:number){setPhotos(p=>p.filter((_,j)=>j!==i));setSelected(0)}
+function remove(i:number){
+ const photo=photos[i];
+ if(!photo||!window.confirm((i+1)+'番目の'+(photo.kind==='video'?'動画':'写真')+'を本編から削除しますか？'))return;
+ setUndoStack(stack=>[...stack.slice(-19),photos]);
+ setRedoStack([]);
+ restorePhotoList(photos.filter(item=>item.id!==photo.id));
+}
+function restorePhotoList(next:Photo[]){
+ previewVideo.current?.pause();
+ stopMusic();
+ setPlaying(false);
+ setScrubbing(false);
+ setPreviewPosition(0);
+ setPhotos(next);
+ setSelected(index=>Math.max(0,Math.min(index,next.length-1)));
+ setSceneKey(key=>key+1);
+}
 function move(i:number,offset:number){const to=i+offset;if(to<0||to>=photos.length)return;setPhotos(p=>{const next=[...p];[next[i],next[to]]=[next[to],next[i]];return next});setSelected(to)}
 function update(i:number,patch:Partial<Photo>){setPhotos(p=>{setUndoStack(stack=>[...stack.slice(-19),p]);setRedoStack([]);return p.map((v,j)=>j===i?{...v,...patch}:v)})}
-function undo(){if(!undoStack.length)return;setRedoStack(x=>[...x,photos]);setPhotos(undoStack[undoStack.length-1]);setUndoStack(x=>x.slice(0,-1))}
-function redo(){if(!redoStack.length)return;setUndoStack(x=>[...x,photos]);setPhotos(redoStack[redoStack.length-1]);setRedoStack(x=>x.slice(0,-1))}
+function undo(){if(!undoStack.length)return;setRedoStack(x=>[...x,photos]);restorePhotoList(undoStack[undoStack.length-1]);setUndoStack(x=>x.slice(0,-1))}
+function redo(){if(!redoStack.length)return;setUndoStack(x=>[...x,photos]);restorePhotoList(redoStack[redoStack.length-1]);setRedoStack(x=>x.slice(0,-1))}
 function applyTransition(scope:typeof transitionScope,effect:Photo['effect']){
  const targets=photos.filter((photo,index)=>scope==='all'||(scope==='one'&&index===selected)||(scope==='chosen'&&transitionTargets.includes(photo.id)));
  if(!targets.length)return;
@@ -1112,7 +1128,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </label>
 </div>:null}
 {playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
-{editPage==='main'?<><h3>写真の並び順</h3><div className="strip">{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current&&<div className="editor"><h3>選択中の{current.kind==='video'?'動画':'写真'}：{selected+1}番目</h3>
+{editPage==='main'?<><h3>写真の並び順</h3><div className="strip">{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{current&&<div className="editor"><h3>選択中の{current.kind==='video'?'動画':'写真'}：{selected+1}番目</h3>
 
 <label className="inlineOption"><input type="checkbox" checked={current.pauseBgm===true} onChange={e=>update(selected,{pauseBgm:e.currentTarget.checked})}/> このページではBGMを止める</label>
 {editTool?<div className="photoToolPanel">
@@ -1156,8 +1172,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  }}/>
 </label>:null}
 <div className="photoToolGrid">{([['text','T','文字'],['subtitles','▤','字幕'],['sticker','☺','スタンプ'],['transition','⇄','切り替え'],['duration','◷','表示時間'],['position','⛶','拡大・移動'],['apply','▢','一括適用'],['nameplate','名','ネームプレート']] as const).map(([key,icon,label])=><button key={key} className={editTool===key?'chosen':''} onClick={()=>{setScrubbing(false);if(key==='transition'){setTransitionChoice(current.effect);setTransitionNotice('')}setEditTool(editTool===key?null:key)}}><span>{icon}</span><small>{key==='duration'&&current.kind==='video'?'トリミング':label}</small></button>)}</div>
-<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>
-<div className="actions"><button disabled={selected===0} onClick={()=>move(selected,-1)}>← 前へ</button><button disabled={selected===photos.length-1} onClick={()=>move(selected,1)}>後ろへ →</button><button className="danger" onClick={()=>remove(selected)}>削除</button></div>{mode==='photo'&&current.kind!=='video'&&<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/></label>}</div>}</>:null}
+<div className="actions"><button disabled={selected===0} onClick={()=>move(selected,-1)}>← 前へ</button><button disabled={selected===photos.length-1} onClick={()=>move(selected,1)}>後ろへ →</button><button className="danger" disabled={importing||draftBusy||exporting} onClick={()=>remove(selected)}>削除</button></div>{mode==='photo'&&current.kind!=='video'&&<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/></label>}</div>}</>:null}
 
 <div className="actions" role="group" aria-label="途中保存"><button onClick={saveProject} disabled={draftBusy||importing}>{draftBusy?'処理中…':'途中保存'}</button>{projectId?<button onClick={()=>restoreProject(projectId)} disabled={draftBusy||importing}>保存した状態に戻す</button>:null}
 <button disabled={importing||draftBusy||shareConflict} onClick={saveOnline}>{shared?'共有作品を保存':'ネットに保存して共有'}</button>
