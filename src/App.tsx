@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
 import {clipGainValue,MAX_CLIP_VOLUME} from './audioVolume';
-import {mixVideoAudio} from './mixVideoAudio';
+import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
 import type {ProjectSummary,StoredProject} from './draftStore';
@@ -173,9 +173,29 @@ const [phase,setPhase]=useState<'intro'|'photos'|'outro'>('intro');
 const [sceneKey,setSceneKey]=useState(0);
 const [subtitleTime,setSubtitleTime]=useState(0);
 const previewVideo=useRef<HTMLVideoElement|null>(null);
-const previewClipAudio=useRef<{context:AudioContext;gain:GainNode}|null>(null);
+const previewClipAudio=useRef<{context:AudioContext;gain:GainNode;clip?:{url:string;buffer?:AudioBuffer};source?:AudioBufferSourceNode}|null>(null);
+const [clipVolumeError,setClipVolumeError]=useState('');
 useEffect(()=>()=>{const graph=previewClipAudio.current;previewClipAudio.current=null;if(graph)void graph.context.close().catch(()=>{})},[step]);
 
+function stopAdjustedClipAudio(){
+ const graph=previewClipAudio.current;
+ if(!graph?.source)return;
+ graph.source.stop();
+ graph.source.disconnect();
+ graph.source=undefined;
+}
+function syncAdjustedClipAudio(){
+ const graph=previewClipAudio.current;
+ const video=previewVideo.current;
+ if(!video||!graph||graph.gain.gain.value===0||graph.gain.gain.value===1||!graph.clip?.buffer||graph.clip.url!==video.src||video.paused||video.seeking||video.readyState<2||video.ended||graph.context.state!=='running'||graph.source)return;
+ if(video.currentTime>=graph.clip.buffer.duration)return;
+ const source=graph.context.createBufferSource();
+ source.buffer=graph.clip.buffer;
+ source.connect(graph.gain);
+ source.start(0,video.currentTime);
+ graph.source=source;
+ video.muted=true;
+}
 function setPreviewClipVolume(volume:unknown,activate=false){
  const video=previewVideo.current;
  if(!video)return;
@@ -185,22 +205,38 @@ function setPreviewClipVolume(volume:unknown,activate=false){
   try{
    const context=new AudioContext();
    const gain=context.createGain();
-   context.createMediaElementSource(video).connect(gain);
    gain.connect(context.destination);
-   video.volume=1;
    graph={context,gain};
    previewClipAudio.current=graph;
-  }catch{
-   video.volume=Math.min(1,level);
-   return;
-  }
+  }catch{setClipVolumeError('このブラウザで動画の音量を調整できませんでした。');}
  }
  if(graph){
   graph.gain.gain.value=level;
-  if(activate&&graph.context.state!=='running')void graph.context.resume().catch(()=>{});
- }else{
-  video.volume=Math.min(1,level);
+  if(activate&&graph.context.state!=='running')void graph.context.resume().then(syncAdjustedClipAudio).catch(()=>setClipVolumeError('音量を調整した音声を再生できませんでした。'));
  }
+ if(level===1||!graph||!video.src||level===0){
+  stopAdjustedClipAudio();
+  video.muted=level===0;
+  video.volume=Math.min(1,level);
+  return;
+ }
+ if(graph.clip?.url===video.src){syncAdjustedClipAudio();return;}
+ stopAdjustedClipAudio();
+ video.muted=false;
+ video.volume=Math.min(1,level);
+ setClipVolumeError('');
+ const clip:{url:string;buffer?:AudioBuffer}={url:video.src};
+ graph.clip=clip;
+ const activeGraph=graph;
+ void fetch(clip.url).then(response=>response.blob()).then(blob=>decodeVideoAudio(activeGraph.context,blob)).then(buffer=>{
+  if(previewClipAudio.current!==activeGraph||activeGraph.clip!==clip)return;
+  clip.buffer=buffer;
+  if(activeGraph.gain.gain.value!==1&&activeGraph.gain.gain.value!==0)syncAdjustedClipAudio();
+ }).catch(()=>{
+  if(previewClipAudio.current!==activeGraph||activeGraph.clip!==clip)return;
+  activeGraph.clip=undefined;
+  setClipVolumeError('この動画の音量を調整した音声を読み込めませんでした。');
+ });
 }
 const dragRef=useRef<{x:number;y:number;startX:number;startY:number;kind:'photo'|'caption';width:number;height:number}|null>(null);
 const touchesRef=useRef<Map<number,{x:number;y:number}>>(new Map());
@@ -679,7 +715,7 @@ useEffect(()=>{
  let active=true;
  const begin=()=>{
   video.defaultMuted=false;
-  video.muted=false;
+  setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume);
   const start=(visibleCard?0:activePhoto?.trimStart??0)+sceneOffset;
   try{if(Math.abs(video.currentTime-start)>.15)video.currentTime=start}catch{}
   void video.play().catch(()=>{if(active)setPreviewVideoBlocked(true)});
@@ -972,7 +1008,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {showOpening&&opening==='album'?<div className="albumCustomTitle"><span>{title}</span></div>:null}
 {playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&photos[playIndex-1].kind!=='video'?<div key={'under-'+sceneKey} className="transitionUnderlay"><div className="underlayClip"><img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/></div></div>:null}
 <div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
-<video ref={previewVideo} playsInline onPointerDown={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onEnded={e=>finishTrimPreview(e.currentTarget)} onPlaying={()=>{if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
+<video ref={previewVideo} playsInline onPointerDown={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={stopAdjustedClipAudio} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
 </div>
 {titleCardStill||visibleCard?null:activePhoto?(activePhoto.kind==='video'?null:<div key={sceneKey+'-'+activePhoto.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={activePhoto.url} alt="選択中の写真" style={{transform:'scale('+(activePhoto.zoom??1)+') translate('+(activePhoto.offsetX??0)+'%,'+(activePhoto.offsetY??0)+'%)'}} /></div>):<span>上のボタンから写真や動画を追加できます</span>}
 {visibleCard?.kind==='image'?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
@@ -994,6 +1030,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  <button type="button" disabled={playing||scrubbing} onClick={previewTrim} aria-label="トリミングで選んだ範囲を視聴">▶ 視聴</button>
  {trimPreviewError?<p role="status">{trimPreviewError}</p>:null}
 </div>:null}
+{clipVolumeError?<p className="note" role="status">{clipVolumeError}</p>:null}
 {photos.length>0?<div className="previewTimeline">
  <label>再生位置 <span>{positionLabel(Math.min(previewPosition,total))} / {positionLabel(total)}</span>
   <input type="range" min={0} max={total} step="any" value={Math.min(previewPosition,total)} onChange={e=>seekPreview(Number(e.target.value))}/>

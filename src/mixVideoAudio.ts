@@ -2,7 +2,7 @@ export type VoiceMixClip = {file: File; start: number; end: number | null; speed
 
 export type VoiceMixMode = 'together' | 'sequential';
 
-async function decodeVideoAudio(context: AudioContext, file: File) {
+export async function decodeVideoAudio(context: AudioContext, file: Blob) {
  try {
   return await context.decodeAudioData(await file.arrayBuffer());
  } catch {
