@@ -1,6 +1,8 @@
+import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize} from './nameplate';
+import type {Nameplate} from './nameplate';
 import {clipGainValue} from './audioVolume';
 
-export type ExportPhoto={subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
+export type ExportPhoto={nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
 export type ExportOptions={photos:ExportPhoto[];durations:number[];title:string;ending:string;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function loadImage(url:string){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('写真を読み込めませんでした'));img.src=url})}
@@ -92,6 +94,26 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    }
   }
  }
+ const plateImages = new Map<Nameplate['color'], HTMLImageElement>();
+ if(o.photos.some(photo=>photo.nameplate)){
+  const colors=new Set(o.photos.flatMap(photo=>photo.nameplate?[photo.nameplate.color]:[]));
+  await Promise.all(Array.from(colors,async color=>{plateImages.set(color,await loadImage(nameplateArtwork[color]));}));
+ }
+ function drawNameplate(ctx:CanvasRenderingContext2D,w:number,h:number,plate?:Nameplate){
+  if(!plate)return;
+  const img=plateImages.get(plate.color);
+  if(!img)return;
+  const width=w*nameplateWidth/100,height=width/nameplateRatio;
+  const x=w*plate.x/100,y=h*plate.y/100;
+  ctx.save();
+  ctx.drawImage(img,x-width/2,y-height/2,width,height);
+  ctx.font='700 '+width*nameplateTextSize(plate.text)/100+'px sans-serif';
+  ctx.fillStyle=nameplateInk;
+  ctx.textAlign='center';
+  ctx.textBaseline='middle';
+  ctx.fillText(plate.text,x,y-height*.035,width*.64);
+  ctx.restore();
+ }
  const videos=await Promise.all(o.photos.map(async p=>{
   if(p.kind!=='video')return null;
   return await new Promise<HTMLVideoElement>((resolve,reject)=>{const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.onloadeddata=()=>resolve(v);v.onerror=()=>reject(new Error('動画を読み込めませんでした。対応形式の動画を選んでください'));v.src=p.url;v.load()});
@@ -174,10 +196,11 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
  }else if(imgs[index])drawPageMedia(ctx,imgs[index]!,w,h,photo,scale,shift);ctx.restore();drawSticker(ctx,w,h,photo.sticker??o.sticker);if(photo.caption){ctx.save();const font=photo.captionFont==='cursive'?'Yomogi, cursive':photo.captionFont??'sans-serif';const px=(photo.captionSize??22)*(w/350);const x=w*(photo.captionX??50)/100,y=h*(photo.captionY??83)/100;const motion=photo.captionMotion??'none';const progress=Math.max(0,Math.min(1,t/.85));if(motion==='fade')ctx.globalAlpha=progress;if(motion==='rise')ctx.translate(0,(1-progress)*h*.10);if(motion==='slide')ctx.translate(-(1-progress)*w*.35,0);ctx.font=(photo.captionWeight??700)+' '+Math.round(px)+'px '+font;ctx.textAlign='center';ctx.textBaseline='middle';const maxWidth=w*.88;const measured=Math.min(ctx.measureText(photo.caption).width,maxWidth);if(photo.captionBackground){ctx.fillStyle='rgba(0,0,0,.58)';ctx.fillRect(x-measured/2-14,y-px*.75,measured+28,px*1.5)}ctx.fillStyle=photo.captionColor??'#ffffff';if(photo.captionOutline){ctx.lineWidth=Math.max(1.5,px*.045)+((photo.captionWeight??700)>=900?3.2:(photo.captionWeight??700)>=700?1.6:0)*w/350;ctx.lineJoin='round';ctx.strokeStyle=photo.captionOutlineColor??'#222222';ctx.strokeText(photo.caption,x,y,maxWidth)}ctx.shadowBlur=0;const extra=(photo.captionWeight??700)>=900?1.35:(photo.captionWeight??700)>=700?.65:0;if(extra){ctx.lineWidth=Math.max(.5,extra*w/350);ctx.strokeStyle=photo.captionColor??'#ffffff';ctx.lineJoin='round';ctx.strokeText(photo.caption,x,y,maxWidth)}ctx.fillText(photo.caption,x,y,maxWidth);ctx.restore()}
    const cue=photo.subtitles?.find(c=>t>=c.start&&t<c.end);
    if(cue?.text){ctx.save();const fontSize=(photo.subtitleSize??22)*w/350;ctx.font='bold '+Math.round(fontSize)+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';const maxWidth=w*.9;const lines=cue.text.split('\\n');const lineHeight=fontSize*1.35;const y=h*.88-(lines.length-1)*lineHeight/2;ctx.lineJoin='round';ctx.lineWidth=Math.max(2,fontSize*.22);ctx.strokeStyle=photo.subtitleOutline??'#202020';ctx.fillStyle=photo.subtitleColor??'#ffffff';lines.forEach((line,i)=>{ctx.strokeText(line,w/2,y+i*lineHeight,maxWidth);ctx.fillText(line,w/2,y+i*lineHeight,maxWidth)});ctx.restore()}
+   drawNameplate(ctx,w,h,photo.nameplate);
    if(effect==='page'&&t<1.8&&(index>0||intro>0)){const progress=Math.min(1,t/1.8),turn=progress*progress*(3-2*progress),widthFactor=Math.max(.001,Math.cos(turn*Math.PI*.53));ctx.save();ctx.scale(widthFactor,1);ctx.globalAlpha=turn>.9?Math.max(0,(1-turn)/.1):1;if(index===0){paintOpening(ctx,w,h,intro)}else{const previous=o.photos[index-1];
     ctx.fillStyle='#251b2d';
     ctx.fillRect(0,0,w,h);
-    if(imgs[index-1])drawPageMedia(ctx,imgs[index-1]!,w,h,previous);if(previous.caption){ctx.fillStyle=previous.captionColor??'#fff';ctx.font=(previous.captionWeight??700)+' '+Math.round((previous.captionSize??22)*w/350)+'px sans-serif';ctx.textAlign='center';ctx.fillText(previous.caption,w*(previous.captionX??50)/100,h*(previous.captionY??83)/100,w*.85)}}ctx.restore()}
+    if(imgs[index-1])drawPageMedia(ctx,imgs[index-1]!,w,h,previous);drawNameplate(ctx,w,h,previous.nameplate);if(previous.caption){ctx.fillStyle=previous.captionColor??'#fff';ctx.font=(previous.captionWeight??700)+' '+Math.round((previous.captionSize??22)*w/350)+'px sans-serif';ctx.textAlign='center';ctx.fillText(previous.caption,w*(previous.captionX??50)/100,h*(previous.captionY??83)/100,w*.85)}}ctx.restore()}
    }
    o.onProgress(Math.min(100,Math.round(elapsed/total*100)));
    if(elapsed>=total)break;
