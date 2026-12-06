@@ -152,7 +152,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
     ctx.fillRect(0, 0, w, h);
     drawImage(ctx, endingArtwork, w, h, 1, 0);
    }else if(outro>0&&elapsed>=total-outro){text(ctx,'Fin.',w,h,wide?66:60);ctx.font='26px sans-serif';ctx.fillStyle='#f7e7d6';ctx.textAlign='center';ctx.fillText(o.ending||o.title,w/2,h*.64,w*.85)}
-   else{let t=elapsed-intro,index=0;while(index<o.durations.length-1&&t>=o.durations[index]){t-=o.durations[index];index++}const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const effect=photo.effect==='random'?['fade','wipe','circle','slideUp','blur','flash'][index%6]:photo.effect;const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&effect!=='none'&&effect!=='page'){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0&&imgs[index-1])drawPageMedia(ctx,imgs[index-1]!,w,h,o.photos[index-1])}ctx.save();ctx.globalAlpha=effect==='fade'?Math.min(1,t/.85):1;
+   else{let t=elapsed-intro,index=0;while(index<o.durations.length-1&&t>=o.durations[index]){t-=o.durations[index];index++}const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const effect=photo.effect==='random'?['fade','wipe','circle','slideUp','blur','flash'][index%6]:photo.effect;const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(effect)){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0&&imgs[index-1])drawPageMedia(ctx,imgs[index-1]!,w,h,o.photos[index-1])}ctx.save();ctx.globalAlpha=effect==='fade'?Math.min(1,t/.85):1;
  if(effect==='page'&&index===0&&intro===0){ctx.translate(w,0);ctx.scale(Math.max(.01,Math.min(1,t/.65)),1);ctx.translate(-w,0)}
  const tr=Math.min(1,t/.85);
  const circleProgress=Math.min(1,t/Math.min(.85,d/2));
@@ -160,6 +160,12 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
  if(effect==='wipe'||effect==='slideUp'||revealCircle||effect==='blinds'||effect==='mosaic'){ctx.beginPath();if(effect==='wipe')ctx.rect(0,0,w*tr,h);if(effect==='slideUp')ctx.rect(0,h*(1-tr),w,h*tr);if(revealCircle)ctx.arc(w/2,h/2,Math.hypot(w,h)/2*Math.max(.014,circleProgress),0,Math.PI*2);if(effect==='blinds')for(let j=0;j<8;j++)ctx.rect(j*w/8,0,w/8*tr,h);if(effect==='mosaic')for(let j=0;j<48;j++)if(tr>=((j*17)%48)/48)ctx.rect(j%8*w/8,Math.floor(j/8)*h/6,w/8+1,h/6+1);ctx.clip()}if(effect==='blur')ctx.filter='blur('+((1-tr)*16)+'px)';if(effect==='flash')ctx.globalAlpha=.25+.75*tr;
  if(effect==='heart'){const r=Math.max(.01,Math.min(1,t/.85));ctx.beginPath();const cx=w/2,cy=h/2;ctx.moveTo(cx,cy+h*.42*r);ctx.bezierCurveTo(cx-w*.9*r,cy-h*.12*r,cx-w*.45*r,cy-h*.62*r,cx,cy-h*.23*r);ctx.bezierCurveTo(cx+w*.45*r,cy-h*.62*r,cx+w*.9*r,cy-h*.12*r,cx,cy+h*.42*r);ctx.clip()}
  if(effect==='curtain'){const progress=Math.max(0,Math.min(1,t/.8));ctx.beginPath();ctx.rect(w/2-w/2*progress,0,w*progress,h);ctx.clip()}
+ // Clear the incoming scene's margins inside the transition mask before drawing media.
+ ctx.save();
+ ctx.filter='none';
+ ctx.fillStyle='#1c1425';
+ ctx.fillRect(0,0,w,h);
+ ctx.restore();
  if(photo.kind==='video'){
   const v=videos[index];if(v){
    if(lastVideoIndex!==index){videos.forEach((item,j)=>{if(item&&j!==index)item.pause()});lastVideoIndex=index;v.currentTime=photo.trimStart??0;void v.play().catch(()=>{})}
