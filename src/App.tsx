@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
-import {clipGainValue} from './audioVolume';
+import {clipGainValue,MAX_CLIP_VOLUME} from './audioVolume';
 import {mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
@@ -191,7 +191,7 @@ function setPreviewClipVolume(volume:unknown,activate=false){
    graph={context,gain};
    previewClipAudio.current=graph;
   }catch{
-   video.volume=level;
+   video.volume=Math.min(1,level);
    return;
   }
  }
@@ -199,7 +199,7 @@ function setPreviewClipVolume(volume:unknown,activate=false){
   graph.gain.gain.value=level;
   if(activate&&graph.context.state!=='running')void graph.context.resume().catch(()=>{});
  }else{
-  video.volume=level;
+  video.volume=Math.min(1,level);
  }
 }
 const dragRef=useRef<{x:number;y:number;startX:number;startY:number;kind:'photo'|'caption';width:number;height:number}|null>(null);
@@ -1026,7 +1026,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {editTool==='apply'?<><p className="note">選択中の写真の設定を全写真にコピーします。</p><button onClick={applyAll}>全写真に適用する</button></>:null}
 </div>:null}
 {current.kind==='video'?<label>この動画の音量：{Math.round(clipGainValue(current.audioVolume)*100)}%
- <input type="range" min="0" max="100" step="1" value={Math.round(clipGainValue(current.audioVolume)*100)} disabled={playing} onChange={e=>{
+ <input type="range" min="0" max={MAX_CLIP_VOLUME} step="1" value={Math.round(clipGainValue(current.audioVolume)*100)} disabled={playing} onChange={e=>{
   const audioVolume=Number(e.currentTarget.value);
   if(activePhoto?.id===current.id)setPreviewClipVolume(audioVolume,true);
   update(selected,{audioVolume});
