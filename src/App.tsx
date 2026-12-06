@@ -1028,7 +1028,7 @@ useEffect(()=>{
 
 
 const submissionSite='https://kiku-sotsuen-movie.th-1043.chatgpt.site/';
-const graduationArtwork = new URL('../graduation-home-school.webp', import.meta.url).href;
+const graduationArtwork = new URL('./assets/graduation-crayon-opening.webp', import.meta.url).href;
 const editorTitle = new URL('../graduation-editor-title.jpeg', import.meta.url).href;
 const editorLandscape = import.meta.env.BASE_URL + 'artwork/graduation-editor-landscape.webp';
 const editorArtwork = import.meta.env.BASE_URL + 'artwork/graduation-editor-parts.webp';
@@ -1038,7 +1038,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 </header>:null}
 {step==='home'?<section className="graduationHome">
   <div className="graduationPoster">
-    <img className="graduationPosterCover" src={graduationArtwork} width={1200} height={670} alt="令和9年 卒園式 思い出アルバム。桜と虹に囲まれたふじほいくえん。" fetchPriority="high"/>
+    <img className="graduationPosterCover" src={new URL('../graduation-home-school.webp', import.meta.url).href} width={1200} height={670} alt="令和9年 卒園式 思い出アルバム。桜と虹に囲まれたふじほいくえん。" fetchPriority="high"/>
     <div className="graduationPosterMenu">
       <div className="graduationPosterMenuArtwork">
         <img className="graduationPosterCover graduationPosterMenuCover" src={new URL('../graduation-menu-lower.webp', import.meta.url).href} width={864} height={796} alt="写真や動画を集めて、かんたんに卒園ムービーが作れます。"/>
@@ -1104,7 +1104,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {showOpening&&opening==='curtain'?<div key={'curtain-'+sceneKey} className={'curtainOverlay curtain-'+curtainColor}><div className="curtainPanel curtainLeft"/><div className="curtainPanel curtainRight"/><div className="curtainCaption">{title}</div></div>:null}
 {showEnding&&(endingStyle==='message'||endingStyle==='fuji_graduation'||visibleCard?.kind==='image')?<div key={'ending-'+sceneKey} className={'scenePhoto'+(playing?' animate '+(endingTransition==='page'?'albumStill':endingTransition):'')} style={{'--circle-duration':'.85s'} as CSSProperties}>
  {visibleCard?.kind==='image'?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:endingStyle==='fuji_graduation'?
-  <img className="openingTitleArtwork" src={new URL('../fuji-graduation-ending.jpeg', import.meta.url).href} alt="たくさんの思い出をありがとう 令和9年 卒園式"/>:
+  <img className="openingTitleArtwork" src={new URL('./assets/graduation-crayon-ending.webp', import.meta.url).href} alt="たくさんの思い出をありがとう 令和9年 卒園式"/>:
   <div className="endingScreen endingStill"><div>Fin.</div><small>{ending}</small></div>}
 </div>:null}
 {!titleCardStill&&(!playing||phase==='photos')&&shownSticker!=='none'?<div className="previewSticker" aria-hidden="true">{symbols[shownSticker]}</div>:null}

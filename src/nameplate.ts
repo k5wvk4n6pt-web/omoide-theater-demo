@@ -5,7 +5,7 @@ export const nameplateArtwork = {
  blue: new URL('./assets/nameplate-blue.webp', import.meta.url).href,
 };
 export const nameplateWidth = 36;
-export const nameplateRatio = 876 / 165;
+export const nameplateRatio = 870 / 156;
 export const nameplateInk = '#684533';
 
 export function nameplateTextSize(text: string) {
