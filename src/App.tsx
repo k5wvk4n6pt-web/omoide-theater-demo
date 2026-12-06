@@ -1,3 +1,4 @@
+import {pageTurnVideoLead} from './pageTurn';
 import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize} from './nameplate';
 import type {Nameplate} from './nameplate';
 import {useEffect,useMemo,useRef,useState} from 'react';
@@ -353,17 +354,19 @@ const outro=endingStyle==='none'?0:endingStyle==='upload'?endingClip?.duration??
 const playingCard=phase==='intro'?openingClip:phase==='outro'?endingClip:null;
 const playingVideo=phase==='photos'?photos[playIndex]?.kind==='video':playingCard?.kind==='video';
 const computed=useMemo(()=>mode==='photo'?photos.map(p=>p.duration):photos.map(p=>p.kind==='video'?p.duration:Math.max(1,(musicSeconds-intro-outro-photos.filter(x=>x.kind==='video').reduce((a,b)=>a+b.duration,0))/Math.max(1,photos.filter(x=>x.kind!=='video').length))),[photos,mode,musicSeconds,intro,outro]);
+const videoLeads=useMemo(()=>photos.map((photo,index)=>pageTurnVideoLead(photo,index>0||intro>0)),[photos,intro]);
+const sceneDurations=useMemo(()=>computed.map((seconds,index)=>seconds+videoLeads[index]),[computed,videoLeads]);
 const sceneStarts=useMemo(()=>{
  const starts=[intro];
- for(const seconds of computed)starts.push(starts[starts.length-1]+seconds);
+ for(const seconds of sceneDurations)starts.push(starts[starts.length-1]+seconds);
  return starts;
-},[computed,intro]);
+},[sceneDurations,intro]);
 const outroStart=sceneStarts[sceneStarts.length-1];
 const total=outroStart+outro;
 function previewSceneAt(position:number){
  if(position<intro)return {phase:'intro',index:0,offset:position} as const;
  if(position>=outroStart&&outro>0)return {phase:'outro',index:0,offset:position-outroStart} as const;
- if(position>=outroStart){const index=computed.length-1;return {phase:'photos',index,offset:computed[index]??0} as const;}
+ if(position>=outroStart){const index=computed.length-1;return {phase:'photos',index,offset:sceneDurations[index]??0} as const;}
  const index=sceneStarts.findIndex(start=>start>position)-1;
  return {phase:'photos',index,offset:position-sceneStarts[index]} as const;
 }
@@ -371,16 +374,17 @@ const positionLabel=(seconds:number)=>{
  const whole=Math.floor(seconds);
  return Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
 };
-const switchAt=(m:MusicSwitch)=>m.anchor==='photo'&&m.photoId?intro+computed.slice(0,Math.max(0,photos.findIndex(p=>p.id===m.photoId))).reduce((a,b)=>a+b,0):m.start;
+const switchAt=(m:MusicSwitch)=>m.anchor==='photo'&&m.photoId?sceneStarts[Math.max(0,photos.findIndex(p=>p.id===m.photoId))]:m.start;
 const orderedSwitches=[...musicSwitches].sort((a,b)=>switchAt(a)-switchAt(b));
 useEffect(()=>{
 if(!playing||photos.length===0)return;
 if(playingVideo&&previewVideoScene!==sceneKey)return;
-const seconds=phase==='intro'?intro:phase==='outro'?outro:computed[playIndex];
+const seconds=phase==='intro'?intro:phase==='outro'?outro:sceneDurations[playIndex];
+const offset=phase==='photos'?Math.max(sceneOffset,videoLeads[playIndex]??0):sceneOffset;
 const sceneStart=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIndex];
 const startedAt=performance.now();
-setPreviewPosition(sceneStart+sceneOffset);
-const progress=window.setInterval(()=>setPreviewPosition(Math.min(sceneStart+seconds,sceneStart+sceneOffset+(performance.now()-startedAt)/1000)),100);
+setPreviewPosition(sceneStart+offset);
+const progress=window.setInterval(()=>setPreviewPosition(Math.min(sceneStart+seconds,sceneStart+offset+(performance.now()-startedAt)/1000)),100);
 const timer=window.setTimeout(()=>{
  setSceneOffset(0);
  if(phase==='intro'){setPhase('photos');setPlayIndex(0)}
@@ -388,9 +392,9 @@ const timer=window.setTimeout(()=>{
  else if(phase==='photos'&&outro>0){setPhase('outro')}
  else{setPlaying(false);setPhase('intro');setPlayIndex(0);setPreviewPosition(0)}
  setSceneKey(k=>k+1);
-},Math.max(0,seconds-sceneOffset)*1000);
+},Math.max(0,seconds-offset)*1000);
 return()=>{window.clearTimeout(timer);window.clearInterval(progress)};
-},[playing,phase,playIndex,photos,computed,previewVideoScene,sceneKey,sceneOffset,sceneStarts,outroStart,intro,outro,playingVideo]);
+},[playing,phase,playIndex,photos,sceneDurations,videoLeads,previewVideoScene,sceneKey,sceneOffset,sceneStarts,outroStart,intro,outro,playingVideo]);
 function readVideoDuration(url:string){
  return new Promise<number>(resolve=>{
   const video=document.createElement('video');
@@ -608,7 +612,7 @@ const previewMedia=visibleCard??(titleCardStill||playing&&phase!=='photos'?undef
 
 useEffect(()=>{setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume)},[activePhoto?.id,activePhoto?.audioVolume,visibleCard]);
 const displayedSubtitleTime=scrubScene?.phase==='photos'?scrubScene.offset:subtitleTime;
-const scrubVideoTime=scrubScene&&previewMedia?.kind==='video'?(visibleCard?0:activePhoto?.trimStart??0)+scrubScene.offset:null;
+const scrubVideoTime=scrubScene&&previewMedia?.kind==='video'?(visibleCard?0:activePhoto?.trimStart??0)+Math.max(0,scrubScene.offset-(scrubScene.phase==='photos'?videoLeads[scrubScene.index]??0:0)):null;
 const chosenTransition=activePhoto?.effect==='random'?['fade','wipe','circle','slideUp','blur','flash'][playIndex%6]:activePhoto?.effect;
 const hasOpeningArtwork=opening==='fuji_graduation'||opening==='album'||openingClip?.kind==='image';
 const transitionEffect=chosenTransition==='circle'&&playIndex===0&&intro===0?'none':chosenTransition;
@@ -730,19 +734,36 @@ useEffect(()=>{
  if(clip?.kind!=='video')return;
  if(video.src!==clip.url)video.src=clip.url;
  let active=true;
+ let timer:number|undefined;
+ let turnProgress:number|undefined;
+ const lead=phase==='photos'?videoLeads[playIndex]??0:0;
+ const delay=Math.max(0,lead-sceneOffset);
+ const start=(visibleCard?0:activePhoto?.trimStart??0)+Math.max(0,sceneOffset-lead);
+ const cue=()=>{try{if(Math.abs(video.currentTime-start)>.02)video.currentTime=start}catch{}};
  const begin=()=>{
   video.defaultMuted=false;
   setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume);
-  const start=(visibleCard?0:activePhoto?.trimStart??0)+sceneOffset;
-  try{if(Math.abs(video.currentTime-start)>.15)video.currentTime=start}catch{}
+  cue();
   void video.play().catch(()=>{if(active)setPreviewVideoBlocked(true)});
  };
- if(video.readyState>=1)begin();
+ if(delay>0){
+  video.pause();
+  if(video.readyState>=1)cue();
+  else video.addEventListener('loadedmetadata',cue,{once:true});
+  const turnStarted=performance.now();
+  const sceneStart=sceneStarts[playIndex];
+  turnProgress=window.setInterval(()=>setPreviewPosition(sceneStart+Math.min(lead,sceneOffset+(performance.now()-turnStarted)/1000)),100);
+  timer=window.setTimeout(()=>{
+   window.clearInterval(turnProgress);
+   if(video.readyState>=1)begin();
+   else video.addEventListener('loadedmetadata',begin,{once:true});
+  },delay*1000);
+ }else if(video.readyState>=1)begin();
  else video.addEventListener('loadedmetadata',begin,{once:true});
- return()=>{active=false;video.removeEventListener('loadedmetadata',begin);video.pause()};
-},[playing,phase,playIndex,sceneKey,titleCardStill,previewMedia?.url,sceneOffset,scrubVideoTime,playingVideo]);
-useEffect(()=>{setSubtitleTime(playing?sceneOffset:0)},[playIndex,selected,sceneKey]);
-useEffect(()=>{if(!playing||phase!=='photos'||(photos[playIndex]?.kind==='video'&&previewVideoScene!==sceneKey))return;const start=performance.now();const timer=window.setInterval(()=>setSubtitleTime(Math.min(computed[playIndex]??5,sceneOffset+(performance.now()-start)/1000)),100);return()=>clearInterval(timer)},[playing,phase,playIndex,sceneKey,previewVideoScene,sceneOffset]);
+ return()=>{active=false;window.clearTimeout(timer);window.clearInterval(turnProgress);video.removeEventListener('loadedmetadata',cue);video.removeEventListener('loadedmetadata',begin);video.pause()};
+},[playing,phase,playIndex,sceneKey,titleCardStill,previewMedia?.url,sceneOffset,scrubVideoTime,playingVideo,videoLeads[playIndex]]);
+useEffect(()=>{setSubtitleTime(playing?Math.max(0,sceneOffset-(videoLeads[playIndex]??0)):0)},[playIndex,selected,sceneKey]);
+useEffect(()=>{if(!playing||phase!=='photos'||(photos[playIndex]?.kind==='video'&&previewVideoScene!==sceneKey))return;const start=performance.now();const timer=window.setInterval(()=>setSubtitleTime(Math.min(computed[playIndex]??5,Math.max(0,sceneOffset-(videoLeads[playIndex]??0))+(performance.now()-start)/1000)),100);return()=>clearInterval(timer)},[playing,phase,playIndex,sceneKey,previewVideoScene,sceneOffset]);
 async function addMusicSwitch(files:FileList|null){const file=files?.[0];if(!file)return;const url=URL.createObjectURL(file);const seconds=await new Promise<number>(resolve=>{const a=new Audio();a.preload='metadata';a.onloadedmetadata=()=>resolve(Number.isFinite(a.duration)?Math.round(a.duration):0);a.onerror=()=>resolve(0);a.src=url});setMusicSwitches(v=>[...v,{id:id(),name:file.name,url,seconds,start:Math.min(total,6),anchor:'time',offset:0,volume:100,fade:1}])}
 function seekPreview(position:number){
  setScrubbing(true);
@@ -767,6 +788,7 @@ function startPreview(){
  const {phase:nextPhase,index:nextIndex,offset}=previewSceneAt(position);
  const card=nextPhase==='intro'?openingClip:nextPhase==='outro'?endingClip:null;
  const clip=nextPhase==='photos'?photos[nextIndex]:card;
+ const lead=nextPhase==='photos'?videoLeads[nextIndex]??0:0;
  stopMusic();
  const pause=pauseBgmDuringVideo&&clip?.kind==='video';
  previewBgmPaused.current=pause;
@@ -778,8 +800,8 @@ function startPreview(){
   const adjustedVideo=photos.find(photo=>photo.kind==='video'&&clipGainValue(photo.audioVolume)!==1);
   if(adjustedVideo)setPreviewClipVolume(adjustedVideo.audioVolume,true);
   setPreviewClipVolume(nextPhase==='photos'?photos[nextIndex]?.audioVolume:undefined,true);
-  video.src=clip?.kind==='video'?clip.url:new URL('../preview-silence.mp4',import.meta.url).href;
-  if(clip?.kind==='video'){try{video.currentTime=(nextPhase==='photos'?photos[nextIndex]?.trimStart??0:0)+offset}catch{}}
+  video.src=clip?.kind==='video'&&offset>=lead?clip.url:new URL('../preview-silence.mp4',import.meta.url).href;
+  if(clip?.kind==='video'&&offset>=lead){try{video.currentTime=(nextPhase==='photos'?photos[nextIndex]?.trimStart??0:0)+offset-lead}catch{}}
   void video.play().catch(()=>{});
  }
  setPreviewPosition(position);
@@ -1028,10 +1050,10 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
 <section className="sharedPreview"><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" onClick={startPreview}>{playing?'■ 停止':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
-{playing&&phase==='photos'&&playIndex===0&&hasOpeningArtwork&&(showTransitionUnderlay||transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} aria-hidden="true">
- {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>}
+{playing&&phase==='photos'&&playIndex===0&&(hasOpeningArtwork&&showTransitionUnderlay||intro>0&&transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
+ {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:hasOpeningArtwork?<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
 </div>:null}
-{playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
+{playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
 {showOpening&&opening==='album'?<div className="albumCustomTitle"><span>{title}</span></div>:null}
 {playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&photos[playIndex-1].kind!=='video'?<div key={'under-'+sceneKey} className="transitionUnderlay"><div className="underlayClip"><img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/></div></div>:null}
 <div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
