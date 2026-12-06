@@ -1,3 +1,5 @@
+import {endingTransitions,readEndingTransition} from './endingTransition';
+import type {EndingTransition} from './endingTransition';
 import {pageTurnVideoLead} from './pageTurn';
 import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize} from './nameplate';
 import type {Nameplate} from './nameplate';
@@ -141,6 +143,8 @@ const thumbRef=useRef<Record<string,string>>({});
 async function refreshProjects(){const list=await listProjects();setProjects(list);Object.values(thumbRef.current).forEach(url=>URL.revokeObjectURL(url));const urls:Record<string,string>={};list.forEach(p=>{if(p.thumbnail)urls[p.id]=URL.createObjectURL(p.thumbnail)});thumbRef.current=urls;setThumbUrls(urls)}
 
 const [title,setTitle]=useState('');
+const [endingTransition,setEndingTransition]=useState<EndingTransition>('none');
+const [lastEndingFrame,setLastEndingFrame]=useState('');
 const [endingStyle,setEndingStyle]=useState<'message'|'fuji_graduation'|'none'|'upload'>('message');
 const [ending,setEnding]=useState('ありがとう、たくさんの思い出');
 const [sticker,setSticker]=useState('none');
@@ -350,7 +354,8 @@ useEffect(()=>{
 const openingClip=opening==='upload'?openingMedia:null;
 const endingClip=endingStyle==='upload'?endingMedia:null;
 const intro=opening==='none'?0:opening==='upload'?openingClip?.duration??0:6;
-const outro=endingStyle==='none'?0:endingStyle==='upload'?endingClip?.duration??0:6;
+const endingLead=endingClip?pageTurnVideoLead({...endingClip,effect:endingTransition},photos.length>0):0;
+const outro=endingStyle==='none'?0:endingStyle==='upload'?(endingClip?.duration??0)+endingLead:6;
 const playingCard=phase==='intro'?openingClip:phase==='outro'?endingClip:null;
 const playingVideo=phase==='photos'?photos[playIndex]?.kind==='video':playingCard?.kind==='video';
 const computed=useMemo(()=>mode==='photo'?photos.map(p=>p.duration):photos.map(p=>p.kind==='video'?p.duration:Math.max(1,(musicSeconds-intro-outro-photos.filter(x=>x.kind==='video').reduce((a,b)=>a+b.duration,0))/Math.max(1,photos.filter(x=>x.kind!=='video').length))),[photos,mode,musicSeconds,intro,outro]);
@@ -380,7 +385,7 @@ useEffect(()=>{
 if(!playing||photos.length===0)return;
 if(playingVideo&&previewVideoScene!==sceneKey)return;
 const seconds=phase==='intro'?intro:phase==='outro'?outro:sceneDurations[playIndex];
-const offset=phase==='photos'?Math.max(sceneOffset,videoLeads[playIndex]??0):sceneOffset;
+const offset=phase==='photos'?Math.max(sceneOffset,videoLeads[playIndex]??0):phase==='outro'?Math.max(sceneOffset,endingLead):sceneOffset;
 const sceneStart=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIndex];
 const startedAt=performance.now();
 setPreviewPosition(sceneStart+offset);
@@ -389,12 +394,21 @@ const timer=window.setTimeout(()=>{
  setSceneOffset(0);
  if(phase==='intro'){setPhase('photos');setPlayIndex(0)}
  else if(phase==='photos'&&playIndex<photos.length-1){setPlayIndex(i=>i+1)}
- else if(phase==='photos'&&outro>0){setPhase('outro')}
+ else if(phase==='photos'&&outro>0){
+  const video=previewVideo.current;
+  if(endingTransition!=='none'&&playingVideo&&video?.videoWidth&&video.readyState>=2){
+   const canvas=document.createElement('canvas');
+   canvas.width=Math.min(640,video.videoWidth);
+   canvas.height=Math.round(canvas.width*video.videoHeight/video.videoWidth);
+   try{canvas.getContext('2d')?.drawImage(video,0,0,canvas.width,canvas.height);setLastEndingFrame(canvas.toDataURL('image/jpeg',.85));}catch{}
+  }
+  setPhase('outro');
+ }
  else{setPlaying(false);setPhase('intro');setPlayIndex(0);setPreviewPosition(0)}
  setSceneKey(k=>k+1);
 },Math.max(0,seconds-offset)*1000);
 return()=>{window.clearTimeout(timer);window.clearInterval(progress)};
-},[playing,phase,playIndex,photos,sceneDurations,videoLeads,previewVideoScene,sceneKey,sceneOffset,sceneStarts,outroStart,intro,outro,playingVideo]);
+},[playing,phase,playIndex,photos,sceneDurations,videoLeads,previewVideoScene,sceneKey,sceneOffset,sceneStarts,outroStart,intro,outro,playingVideo,endingLead,endingTransition]);
 function readVideoDuration(url:string){
  return new Promise<number>(resolve=>{
   const video=document.createElement('video');
@@ -612,11 +626,13 @@ const previewMedia=visibleCard??(titleCardStill||playing&&phase!=='photos'?undef
 
 useEffect(()=>{setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume)},[activePhoto?.id,activePhoto?.audioVolume,visibleCard]);
 const displayedSubtitleTime=scrubScene?.phase==='photos'?scrubScene.offset:subtitleTime;
-const scrubVideoTime=scrubScene&&previewMedia?.kind==='video'?(visibleCard?0:activePhoto?.trimStart??0)+Math.max(0,scrubScene.offset-(scrubScene.phase==='photos'?videoLeads[scrubScene.index]??0:0)):null;
+const scrubVideoTime=scrubScene&&previewMedia?.kind==='video'?(visibleCard?0:activePhoto?.trimStart??0)+Math.max(0,scrubScene.offset-(scrubScene.phase==='photos'?videoLeads[scrubScene.index]??0:scrubScene.phase==='outro'?endingLead:0)):null;
 const chosenTransition=activePhoto?.effect==='random'?['fade','wipe','circle','slideUp','blur','flash'][playIndex%6]:activePhoto?.effect;
 const hasOpeningArtwork=opening==='fuji_graduation'||opening==='album'||openingClip?.kind==='image';
 const transitionEffect=chosenTransition==='circle'&&playIndex===0&&intro===0?'none':chosenTransition;
 const showTransitionUnderlay=['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(transitionEffect??'');
+const lastMainPhoto=photos[photos.length-1];
+const endingUnderlay=lastMainPhoto?.kind==='video'?lastEndingFrame:lastMainPhoto?.url;
 const visibleNameplate=!titleCardStill&&!visibleCard&&(!playing||phase==='photos')?activePhoto?.nameplate:undefined;
 const activeDuration=computed[playing?playIndex:selected]||duration;
 const activeSubtitle=activePhoto?.subtitles?.find(c=>displayedSubtitleTime>=c.start&&displayedSubtitleTime<c.end);
@@ -734,7 +750,7 @@ useEffect(()=>{
  let active=true;
  let timer:number|undefined;
  let turnProgress:number|undefined;
- const lead=phase==='photos'?videoLeads[playIndex]??0:0;
+ const lead=phase==='photos'?videoLeads[playIndex]??0:phase==='outro'?endingLead:0;
  const delay=Math.max(0,lead-sceneOffset);
  const start=(visibleCard?0:activePhoto?.trimStart??0)+Math.max(0,sceneOffset-lead);
  const cue=()=>{try{if(Math.abs(video.currentTime-start)>.02)video.currentTime=start}catch{}};
@@ -749,7 +765,7 @@ useEffect(()=>{
   if(video.readyState>=1)cue();
   else video.addEventListener('loadedmetadata',cue,{once:true});
   const turnStarted=performance.now();
-  const sceneStart=sceneStarts[playIndex];
+  const sceneStart=phase==='outro'?outroStart:sceneStarts[playIndex];
   turnProgress=window.setInterval(()=>setPreviewPosition(sceneStart+Math.min(lead,sceneOffset+(performance.now()-turnStarted)/1000)),100);
   timer=window.setTimeout(()=>{
    window.clearInterval(turnProgress);
@@ -759,7 +775,7 @@ useEffect(()=>{
  }else if(video.readyState>=1)begin();
  else video.addEventListener('loadedmetadata',begin,{once:true});
  return()=>{active=false;window.clearTimeout(timer);window.clearInterval(turnProgress);video.removeEventListener('loadedmetadata',cue);video.removeEventListener('loadedmetadata',begin);video.pause()};
-},[playing,phase,playIndex,sceneKey,titleCardStill,previewMedia?.url,sceneOffset,scrubVideoTime,playingVideo,videoLeads[playIndex]]);
+},[playing,phase,playIndex,sceneKey,titleCardStill,previewMedia?.url,sceneOffset,scrubVideoTime,playingVideo,videoLeads[playIndex],endingLead]);
 useEffect(()=>{setSubtitleTime(playing?Math.max(0,sceneOffset-(videoLeads[playIndex]??0)):0)},[playIndex,selected,sceneKey]);
 useEffect(()=>{if(!playing||phase!=='photos'||(photos[playIndex]?.kind==='video'&&previewVideoScene!==sceneKey))return;const start=performance.now();const timer=window.setInterval(()=>setSubtitleTime(Math.min(computed[playIndex]??5,Math.max(0,sceneOffset-(videoLeads[playIndex]??0))+(performance.now()-start)/1000)),100);return()=>clearInterval(timer)},[playing,phase,playIndex,sceneKey,previewVideoScene,sceneOffset]);
 async function addMusicSwitch(files:FileList|null){const file=files?.[0];if(!file)return;const url=URL.createObjectURL(file);const seconds=await new Promise<number>(resolve=>{const a=new Audio();a.preload='metadata';a.onloadedmetadata=()=>resolve(Number.isFinite(a.duration)?Math.round(a.duration):0);a.onerror=()=>resolve(0);a.src=url});setMusicSwitches(v=>[...v,{id:id(),name:file.name,url,seconds,start:Math.min(total,6),anchor:'time',offset:0,volume:100,fade:1}])}
@@ -786,7 +802,8 @@ function startPreview(){
  const {phase:nextPhase,index:nextIndex,offset}=previewSceneAt(position);
  const card=nextPhase==='intro'?openingClip:nextPhase==='outro'?endingClip:null;
  const clip=nextPhase==='photos'?photos[nextIndex]:card;
- const lead=nextPhase==='photos'?videoLeads[nextIndex]??0:0;
+ const lead=nextPhase==='photos'?videoLeads[nextIndex]??0:nextPhase==='outro'?endingLead:0;
+ if(nextPhase!=='outro')setLastEndingFrame('');
  stopMusic();
  const pause=(nextPhase==='photos'&&photos[nextIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&clip?.kind==='video');
  previewBgmPaused.current=pause;
@@ -831,7 +848,7 @@ async function snapshotProject():Promise<StoredProject>{
   audioFile?getBlob(audioFile.url).then(blob=>({name:audioFile.name,seconds:audioFile.seconds,blob})):undefined,
   Promise.all([...musicSwitches,...cards].map(async m=>({id:m.id,blob:await getBlob(m.url)}))),
  ]);
- return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,sticker,curtainColor,opening,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo}};
+ return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo}};
 }
 async function saveProject(){
  if(!photos.length||draftBusy)return;setDraftBusy(true);setDraftInfo('保存中…');
@@ -852,7 +869,7 @@ function applyStoredProject(draft:StoredProject,targetId:string|null){
   });
   photosRef.current.forEach(p=>URL.revokeObjectURL(p.url));setPhotos(next);setSelected(0);setUndoStack([]);setRedoStack([]);setPlaying(false);setPreviewPosition(0);setScrubbing(false);
   const v=draft.settings;
-  setTitle(v.title as string);setEnding(v.ending as string);setEndingStyle(v.endingStyle==='fuji_graduation'||v.endingStyle==='none'||v.endingStyle==='upload'?v.endingStyle:'message');setSticker(v.sticker as string);setCurtainColor((v.curtainColor as typeof curtainColor)||'red');setOpening((v.opening as typeof opening)||(v.theme==='theater'?'curtain':'fade'));setMode(v.mode as typeof mode);setMusicSeconds(v.musicSeconds as number);setDuration(v.duration as number);setAspect(v.aspect as typeof aspect);setBgm(v.bgm as typeof bgm);setVolume(v.volume as number);setBgmStart(Math.max(0,Number(v.bgmStart)||0));setBgmOffset(Math.max(0,Number(v.bgmOffset)||0));setPauseBgmDuringVideo(v.pauseBgmDuringVideo!==false);
+  setTitle(v.title as string);setEnding(v.ending as string);setEndingTransition(readEndingTransition(v.endingTransition));setEndingStyle(v.endingStyle==='fuji_graduation'||v.endingStyle==='none'||v.endingStyle==='upload'?v.endingStyle:'message');setSticker(v.sticker as string);setCurtainColor((v.curtainColor as typeof curtainColor)||'red');setOpening((v.opening as typeof opening)||(v.theme==='theater'?'curtain':'fade'));setMode(v.mode as typeof mode);setMusicSeconds(v.musicSeconds as number);setDuration(v.duration as number);setAspect(v.aspect as typeof aspect);setBgm(v.bgm as typeof bgm);setVolume(v.volume as number);setBgmStart(Math.max(0,Number(v.bgmStart)||0));setBgmOffset(Math.max(0,Number(v.bgmOffset)||0));setPauseBgmDuringVideo(v.pauseBgmDuringVideo!==false);
   function restoreCard(side:CardSide):CardMedia|null{
    const id=cardFileId(side);
    const meta=Array.isArray(v.cardMedia)?v.cardMedia.find(item=>item?.id===id):null;
@@ -950,7 +967,7 @@ async function eraseProject(targetId:string){
 async function copyProject(targetId:string){
  try{await duplicateProject(targetId,id());await refreshProjects();setDraftInfo('作品を複製しました')}catch{setDraftInfo('複製できませんでした')}
 }
-function newProject(){setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
+function newProject(){setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
 
 async function makeMovie(){
  if(!photos.length||exporting)return;
@@ -961,7 +978,7 @@ async function makeMovie(){
  setPlaying(false);stopMusic();setExportError('');setExportProgress(0);setExporting(true);
  try{
   const {exportMovie}=await import('./exportMovie');
-  const {blob,extension}=await exportMovie({photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingMedia:openingClip,endingMedia:endingClip,title,ending,endingStyle,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,onProgress:setExportProgress});
+  const {blob,extension}=await exportMovie({photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingMedia:openingClip,endingMedia:endingClip,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,onProgress:setExportProgress});
   if(exportUrl.current)URL.revokeObjectURL(exportUrl.current);
   const url=URL.createObjectURL(blob);exportUrl.current=url;
   setExportResult({url,name:'omoide-theater.'+extension,blob});
@@ -1049,25 +1066,28 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
 <section className="sharedPreview"><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" onClick={startPreview}>{playing?'■ 停止':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
+{playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
+  <div className="underlayClip">{endingUnderlay?<img src={endingUnderlay} alt="" style={{transform:'scale('+(lastMainPhoto?.zoom??1)+') translate('+(lastMainPhoto?.offsetX??0)+'%,'+(lastMainPhoto?.offsetY??0)+'%)'}}/>:null}</div>
+</div>:null}
 {playing&&phase==='photos'&&playIndex===0&&(hasOpeningArtwork&&showTransitionUnderlay||intro>0&&transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
  {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:hasOpeningArtwork?<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
 </div>:null}
 {playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
 {showOpening&&opening==='album'?<div className="albumCustomTitle"><span>{title}</span></div>:null}
 {playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&photos[playIndex-1].kind!=='video'?<div key={'under-'+sceneKey} className="transitionUnderlay"><div className="underlayClip"><img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/></div></div>:null}
-<div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
+<div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):playing&&phase==='outro'?'animate '+endingTransition:'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
 <video ref={previewVideo} playsInline onPointerDown={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={stopAdjustedClipAudio} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
 </div>
 {titleCardStill||visibleCard?null:activePhoto?(activePhoto.kind==='video'?null:<div key={sceneKey+'-'+activePhoto.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={activePhoto.url} alt="選択中の写真" style={{transform:'scale('+(activePhoto.zoom??1)+') translate('+(activePhoto.offsetX??0)+'%,'+(activePhoto.offsetY??0)+'%)'}} /></div>):<span>上のボタンから写真や動画を追加できます</span>}
-{visibleCard?.kind==='image'?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
+{visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
 {(showOpening&&(opening==='none'||opening==='upload'&&!openingMedia)||showEnding&&(endingStyle==='none'||endingStyle==='upload'&&!endingMedia))?
  <span>{(showOpening?opening:endingStyle)==='none'?'なし':'画像または動画を選んでください'}</span>:null}
 {showOpening&&opening==='curtain'?<div key={'curtain-'+sceneKey} className={'curtainOverlay curtain-'+curtainColor}><div className="curtainPanel curtainLeft"/><div className="curtainPanel curtainRight"/><div className="curtainCaption">{title}</div></div>:null}
-{showEnding&&(endingStyle==='message'||endingStyle==='fuji_graduation') ? (
- endingStyle==='fuji_graduation'
-  ? <img className="openingTitleArtwork" src={new URL('../fuji-graduation-ending.jpeg', import.meta.url).href} alt="たくさんの思い出をありがとう 令和9年 卒園式"/>
-  : <div className={'endingScreen'+(endingStill?' endingStill':'')}><div>Fin.</div><small>{ending}</small></div>
-):null}
+{showEnding&&(endingStyle==='message'||endingStyle==='fuji_graduation'||visibleCard?.kind==='image')?<div key={'ending-'+sceneKey} className={'scenePhoto'+(playing?' animate '+(endingTransition==='page'?'albumStill':endingTransition):'')} style={{'--circle-duration':'.85s'} as CSSProperties}>
+ {visibleCard?.kind==='image'?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:endingStyle==='fuji_graduation'?
+  <img className="openingTitleArtwork" src={new URL('../fuji-graduation-ending.jpeg', import.meta.url).href} alt="たくさんの思い出をありがとう 令和9年 卒園式"/>:
+  <div className="endingScreen endingStill"><div>Fin.</div><small>{ending}</small></div>}
+</div>:null}
 {!titleCardStill&&(!playing||phase==='photos')&&shownSticker!=='none'?<div className="previewSticker" aria-hidden="true">{symbols[shownSticker]}</div>:null}
 {!titleCardStill&&activeSubtitle&&(!playing||phase==='photos')?<div className="timedSubtitle" style={{color:activePhoto.subtitleColor??'#ffffff',fontSize:(activePhoto.subtitleSize??22)+'px',WebkitTextStroke:'0.5px '+(activePhoto.subtitleOutline??'#202020'),textShadow:'-1px -1px 0 '+(activePhoto.subtitleOutline??'#202020')+', 1px 1px 0 '+(activePhoto.subtitleOutline??'#202020')}}>{activeSubtitle.text}</div>:null}
 {!titleCardStill&&activePhoto?.caption&&(!playing||phase==='photos')?<div key={activePhoto.id+'-'+sceneKey} className={'photoCaption '+(editTool==='text'?'draggableCaption':'')+(playing&&phase==='photos'?' captionMotion-'+(activePhoto.captionMotion??'none'):'')} style={{left:(activePhoto.captionX??50)+'%',top:(activePhoto.captionY??83)+'%',bottom:'auto',right:'auto',fontFamily:activePhoto.captionFont==='cursive'?'Yomogi, cursive':activePhoto.captionFont??'sans-serif',color:activePhoto.captionColor??'#ffffff',fontSize:(activePhoto.captionSize??22)+'px',fontWeight:activePhoto.captionWeight??700,textShadow:'none',background:activePhoto.captionBackground?'rgba(0,0,0,.58)':'transparent'}} onPointerDown={e=>{if(!scrubbing&&editTool==='text')beginDrag(e,'caption')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>{activePhoto.captionOutline?<span aria-hidden="true" className="captionOutlineLayer" style={{WebkitTextStroke:((activePhoto.captionWeight??700)>=900?'3.2px ':(activePhoto.captionWeight??700)>=700?'2.2px ':'1.2px ')+(activePhoto.captionOutlineColor??'#222222')}}>{activePhoto.caption}</span>:null}<span className="captionFillLayer" style={{WebkitTextStroke:(activePhoto.captionWeight??700)>=900?'1.35px '+(activePhoto.captionColor??'#ffffff'):(activePhoto.captionWeight??700)>=700?'.65px '+(activePhoto.captionColor??'#ffffff'):'0px transparent',paintOrder:'stroke fill'}}>{activePhoto.caption}</span></div>:null}
@@ -1190,6 +1210,11 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
   <option value="fuji_graduation">🌸 卒園式・たくさんの思い出をありがとう</option>
  </select>
 </label>
+{endingStyle!=='none'?<label>本編からエンディングへの切り替え
+ <select value={endingTransition} onChange={e=>setEndingTransition(readEndingTransition(e.currentTarget.value))}>
+  {Object.entries(endingTransitions).map(([value,label])=><option key={value} value={value}>{label}</option>)}
+ </select>
+</label>:null}
 {endingStyle==='upload'?cardPicker('ending',endingMedia):null}
 {endingStyle==='message' ? <label>最後に表示するメッセージ<textarea rows={2} maxLength={70} value={ending} onChange={e=>setEnding(e.target.value)} placeholder="ありがとう、たくさんの思い出"/></label> : null}
 </section><div className="editPageActions"><button onClick={()=>setEditPage('main')}>← 本編</button><button className="primary" onClick={()=>setEditPage('finish')}>次へ：完成・保存 →</button></div></>:null}{editPage==='finish'?<><h3>ムービーの長さ</h3><div className="mode"><label><input type="radio" checked={mode==='photo'} onChange={()=>setMode('photo')}/> 写真の表示時間を基準</label><label><input type="radio" checked={mode==='music'} onChange={()=>setMode('music')}/> 音楽の長さを基準</label></div>{mode==='photo'?<label>新しく追加する写真の初期表示時間：{duration}秒<input type="range" min="2" max="15" value={duration} onChange={e=>setDuration(Number(e.target.value))}/><button className="small" onClick={()=>setPhotos(p=>p.map(x=>({...x,duration})))}>全写真に適用</button></label>:<label>音楽の使用時間（秒）<input type="number" min="15" max="3600" value={musicSeconds} onChange={e=>setMusicSeconds(Math.max(15,Number(e.target.value)||15))}/></label>}<div className="summary">完成予定時間：約 {Math.floor(total/60)}分{Math.round(total%60)}秒（オープニング・エンディングを含む）</div><label>タイトル<input value={title} onChange={e=>setTitle(e.target.value)}/></label><section className="exportBox"><h3>🎬 動画を書き出す（試験機能）</h3>

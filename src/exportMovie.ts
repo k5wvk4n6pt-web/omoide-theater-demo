@@ -1,10 +1,11 @@
+import type {EndingTransition} from './endingTransition';
 import {PAGE_TURN_SECONDS,pageTurnVideoLead} from './pageTurn';
 import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize} from './nameplate';
 import type {Nameplate} from './nameplate';
 import {clipGainValue} from './audioVolume';
 
 export type ExportPhoto={pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
-export type ExportOptions={photos:ExportPhoto[];durations:number[];title:string;ending:string;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
+export type ExportOptions={photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function loadImage(url:string){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('写真を読み込めませんでした'));img.src=url})}
 function drawPageMedia(ctx: CanvasRenderingContext2D, media: HTMLImageElement | HTMLVideoElement | ImageBitmap, w: number, h: number, photo: ExportPhoto, animationScale = 1, animationShift = 0) {
@@ -64,7 +65,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
  const intro=o.opening==='none'||o.opening==='upload'?0:6;
  const outro=o.endingStyle==='none'||o.endingStyle==='upload'?0:6;
  const openingMedia=o.opening==='upload'&&o.openingMedia?[{...o.openingMedia,sticker:'none'}]:[];
- const endingMedia=o.endingStyle==='upload'&&o.endingMedia?[{...o.endingMedia,sticker:'none'}]:[];
+ const endingMedia=o.endingStyle==='upload'&&o.endingMedia?[{...o.endingMedia,effect:o.endingTransition??'none',sticker:'none'}]:[];
  o={...o,photos:[...openingMedia,...o.photos,...endingMedia],durations:[...openingMedia.map(media=>media.duration),...o.durations,...endingMedia.map(media=>media.duration)]};
  const videoLeads=o.photos.map((photo,index)=>pageTurnVideoLead(photo,index>0||intro>0));
  const sceneDurations=o.durations.map((duration,index)=>duration+videoLeads[index]);
@@ -175,12 +176,40 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    ctx.fillStyle='#1c1425';ctx.fillRect(0,0,w,h);
    if(elapsed<intro){
     paintOpening(ctx,w,h,elapsed);
-   }else if(outro>0 && elapsed>=total-outro && endingArtwork){
-    ctx.fillStyle = '#1c1425';
-    ctx.fillRect(0, 0, w, h);
-    drawImage(ctx, endingArtwork, w, h, 1, 0);
-   }else if(outro>0&&elapsed>=total-outro){text(ctx,'Fin.',w,h,wide?66:60);ctx.font='26px sans-serif';ctx.fillStyle='#f7e7d6';ctx.textAlign='center';ctx.fillText(o.ending||o.title,w/2,h*.64,w*.85)}
-   else{const t=pos,index=clipIndex;const lead=videoLeads[index];const mediaTime=Math.max(0,t-lead);const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const effect=photo.effect==='random'?['fade','wipe','circle','slideUp','blur','flash'][index%6]:photo.effect;const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(effect)){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0&&imgs[index-1])drawPageMedia(ctx,imgs[index-1]!,w,h,o.photos[index-1])}ctx.save();ctx.globalAlpha=effect==='fade'?Math.min(1,t/.85):1;
+   }else if(outro>0&&elapsed>=total-outro){
+    const t=elapsed-(total-outro);
+    const effect=o.endingTransition??'none';
+    const previousIndex=o.photos.length-1;
+    const previous=o.photos[previousIndex];
+    const previousMedia=imgs[previousIndex]??videos[previousIndex];
+    const drawPrevious=()=>{if(previous&&previousMedia)drawPageMedia(ctx,previousMedia,w,h,previous)};
+    const progress=Math.min(1,t/.85);
+    if(effect!=='none'&&effect!=='page'&&progress<1)drawPrevious();
+    ctx.save();
+    if(progress<1){
+     if(effect==='fade')ctx.globalAlpha=progress;
+     if(effect==='wipe'||effect==='circle'){
+      ctx.beginPath();
+      if(effect==='wipe')ctx.rect(0,0,w*progress,h);
+      else ctx.arc(w/2,h/2,Math.hypot(w,h)/2*progress,0,Math.PI*2);
+      ctx.clip();
+     }
+    }
+    ctx.fillStyle='#1c1425';ctx.fillRect(0,0,w,h);
+    if(endingArtwork)drawImage(ctx,endingArtwork,w,h,1,0);
+    else{text(ctx,'Fin.',w,h,wide?66:60);ctx.font='26px sans-serif';ctx.fillStyle='#f7e7d6';ctx.textAlign='center';ctx.fillText(o.ending||o.title,w/2,h*.64,w*.85);}
+    ctx.restore();
+    if(effect==='page'&&t<PAGE_TURN_SECONDS){
+     const progress=t/PAGE_TURN_SECONDS;
+     const turn=progress*progress*(3-2*progress);
+     ctx.save();
+     ctx.scale(Math.max(.001,Math.cos(turn*Math.PI*.53)),1);
+     ctx.fillStyle='#1c1425';ctx.fillRect(0,0,w,h);
+     drawPrevious();
+     ctx.restore();
+    }
+   }
+   else{const t=pos,index=clipIndex;const lead=videoLeads[index];const mediaTime=Math.max(0,t-lead);const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const effect=photo.effect==='random'?['fade','wipe','circle','slideUp','blur','flash'][index%6]:photo.effect;const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(effect)){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0){const previousMedia=imgs[index-1]??(endingMedia.length&&index===o.photos.length-1?videos[index-1]:null);if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,o.photos[index-1]);}}ctx.save();ctx.globalAlpha=effect==='fade'?Math.min(1,t/.85):1;
  if(effect==='page'&&index===0&&intro===0){ctx.translate(w,0);ctx.scale(Math.max(.01,Math.min(1,t/.65)),1);ctx.translate(-w,0)}
  const tr=Math.min(1,t/.85);
  const circleProgress=Math.min(1,t/Math.min(.85,d/2));
@@ -207,7 +236,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    if(effect==='page'&&t<PAGE_TURN_SECONDS&&(index>0||intro>0)){const progress=Math.min(1,t/PAGE_TURN_SECONDS),turn=progress*progress*(3-2*progress),widthFactor=Math.max(.001,Math.cos(turn*Math.PI*.53));ctx.save();ctx.scale(widthFactor,1);ctx.globalAlpha=turn>.9?Math.max(0,(1-turn)/.1):1;if(index===0){paintOpening(ctx,w,h,intro)}else{const previous=o.photos[index-1];
     ctx.fillStyle='#251b2d';
     ctx.fillRect(0,0,w,h);
-    if(imgs[index-1])drawPageMedia(ctx,imgs[index-1]!,w,h,previous);drawNameplate(ctx,w,h,previous.nameplate);if(previous.caption){ctx.fillStyle=previous.captionColor??'#fff';ctx.font=(previous.captionWeight??700)+' '+Math.round((previous.captionSize??22)*w/350)+'px sans-serif';ctx.textAlign='center';ctx.fillText(previous.caption,w*(previous.captionX??50)/100,h*(previous.captionY??83)/100,w*.85)}}ctx.restore()}
+    const previousMedia=imgs[index-1]??videos[index-1];if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,previous);drawNameplate(ctx,w,h,previous.nameplate);if(previous.caption){ctx.fillStyle=previous.captionColor??'#fff';ctx.font=(previous.captionWeight??700)+' '+Math.round((previous.captionSize??22)*w/350)+'px sans-serif';ctx.textAlign='center';ctx.fillText(previous.caption,w*(previous.captionX??50)/100,h*(previous.captionY??83)/100,w*.85)}}ctx.restore()}
    }
    o.onProgress(Math.min(100,Math.round(elapsed/total*100)));
    if(elapsed>=total)break;
