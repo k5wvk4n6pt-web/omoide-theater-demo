@@ -555,18 +555,10 @@ input[type="file"][hidden]{display:none!important}
  position:absolute;
  z-index:5;
  transform:translate(-50%,-50%);
- container-type:inline-size;
  pointer-events:none;
 }
 .photoNameplate img {display:block;width:100%;height:100%}
-.photoNameplate span {
- position:absolute;
- inset-inline:18%;
- transform:translateY(-50%);
- text-align:center;
- white-space:nowrap;
- font:700 9cqw/1 sans-serif;
-}
+.photoNameplate canvas {position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
 
 .photoNameplate.movable {pointer-events:auto;touch-action:none;cursor:grab;user-select:none}
 .photoNameplate.movable:active {cursor:grabbing}

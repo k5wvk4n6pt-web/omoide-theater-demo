@@ -1,6 +1,6 @@
 import type {EndingTransition} from './endingTransition';
 import {PAGE_TURN_SECONDS,pageTurnVideoLead} from './pageTurn';
-import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateInk,nameplateTextSize,nameplateTextCenter} from './nameplate';
+import {nameplateArtwork,nameplateWidth,nameplateRatio,drawNameplateArtwork,drawNameplateText} from './nameplate';
 import type {Nameplate} from './nameplate';
 import {clipGainValue} from './audioVolume';
 
@@ -109,14 +109,9 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
   if(!img)return;
   const width=w*nameplateWidth/100,height=width/nameplateRatio;
   const x=w*plate.x/100,y=h*plate.y/100;
-  ctx.save();
-  ctx.drawImage(img,x-width/2,y-height/2,width,height);
-  ctx.font='700 '+width*nameplateTextSize(plate.text)/100+'px sans-serif';
-  ctx.fillStyle=nameplateInk;
-  ctx.textAlign='center';
-  ctx.textBaseline='middle';
-  ctx.fillText(plate.text,x,y+height*(nameplateTextCenter[plate.color]-.5),width*.64);
-  ctx.restore();
+  const left=x-width/2,top=y-height/2;
+  drawNameplateArtwork(ctx,img,plate.color,left,top,width,height);
+  drawNameplateText(ctx,plate,left,top,width,height);
  }
  const videos=await Promise.all(o.photos.map(async p=>{
   if(p.kind!=='video')return null;
