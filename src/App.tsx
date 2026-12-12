@@ -14,6 +14,7 @@ import {loadSharedProject,newShareToken,saveSharedProject,shareTokenFromHash,Sha
 type CardSide='opening'|'ending';
 type CardMedia={id:string;name:string;kind:'image'|'video';url:string;duration:number;effect:'none'};
 const cardFileId=(side:CardSide)=>'title-card:'+side;
+const defaultPhotoDuration=3;
 
 type SubtitleCue={id:string;text:string;start:number;end:number};
 type MusicSwitch={id:string;name:string;url:string;seconds:number;start:number;anchor:'time'|'photo';photoId?:string;offset:number;volume:number;fade:number};
@@ -180,7 +181,7 @@ const [undoStack,setUndoStack]=useState<Photo[][]>([]);
 const [redoStack,setRedoStack]=useState<Photo[][]>([]);
 const [mode,setMode]=useState<'photo'|'music'>('photo');
 const [musicSeconds,setMusicSeconds]=useState(180);
-const [duration,setDuration]=useState(5);
+const [duration,setDuration]=useState(defaultPhotoDuration);
 const [aspect,setAspect]=useState<'wide'|'vertical'|'square'>('wide');
 const [playing,setPlaying]=useState(false);
 const [previewPosition,setPreviewPosition]=useState(0);
@@ -502,8 +503,8 @@ async function addPhotos(files:FileList|null){
   const items=await Promise.all(selectedFiles.map(async ({file,video}):Promise<Photo>=>{
    const url=URL.createObjectURL(file);
    urls.push(url);
-   const seconds=video?await readVideoDuration(url):duration;
-   return {id:id(),kind:video?'video':'image',name:file.name,url,duration:seconds,sourceDuration:video?seconds:undefined,trimStart:0,keepAudio:video,effect:video?'fade':'zoom'};
+   const seconds=video?await readVideoDuration(url):defaultPhotoDuration;
+   return {id:id(),kind:video?'video':'image',name:file.name,url,duration:seconds,sourceDuration:video?seconds:undefined,trimStart:0,keepAudio:video,effect:'fade'};
   }));
   stopMusic();
   setPlaying(false);
@@ -557,7 +558,7 @@ function addVoiceMix(){
  setSelected(photosRef.current.length);
  setPhotos(previous=>[...previous,{
   id:id(),kind:'video',name:'音声合成.'+extension,url:URL.createObjectURL(blob),
-  duration,sourceDuration:duration,trimStart:0,keepAudio:true,effect:'none',
+  duration,sourceDuration:duration,trimStart:0,keepAudio:true,effect:'fade',
  }]);
  setScrubbing(false);setPreviewPosition(0);setEditPage('main');
  setMixVideos([]);setMixImage(null);setMixResult(null);setMixOpen(false);
