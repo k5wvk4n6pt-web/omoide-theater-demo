@@ -17,7 +17,7 @@ const cardFileId=(side:CardSide)=>'title-card:'+side;
 
 type SubtitleCue={id:string;text:string;start:number;end:number};
 type MusicSwitch={id:string;name:string;url:string;seconds:number;start:number;anchor:'time'|'photo';photoId?:string;offset:number;volume:number;fade:number};
-type Photo={pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
+type Photo={submitterName?:string;pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
 function NameplateText({plate}:{plate:Nameplate}){
  const canvas=useRef<HTMLCanvasElement>(null);
  const {text,color}=plate;
@@ -603,6 +603,9 @@ function applyTransition(scope:typeof transitionScope,effect:Photo['effect']){
 function applyAll(){if(!current)return;setUndoStack(x=>[...x.slice(-19),photos]);setRedoStack([]);setPhotos(p=>p.map(x=>({...x,sticker:current.sticker,caption:current.caption,zoom:current.zoom,offsetX:current.offsetX,offsetY:current.offsetY,captionX:current.captionX,captionY:current.captionY,captionFont:current.captionFont,captionColor:current.captionColor,captionSize:current.captionSize,captionWeight:current.captionWeight,captionOutline:current.captionOutline,captionOutlineColor:current.captionOutlineColor,captionBackground:current.captionBackground,captionMotion:current.captionMotion,effect:current.effect,duration:current.duration})))}
 
 const current=photos[selected];
+const submitterName=typeof current?.submitterName==='string'&&current.submitterName.trim()
+ ?current.submitterName
+ :current?.name.match(/^(.+)_(?:小さい頃と今|園生活の写真|メッセージ動画)_[a-f0-9]{8}(?:\s*\(\d+\))?\.(?:jpe?g|mp4|mov|webm)$/i)?.[1];
 const displayedTransition=transitionScope==='one'?current?.effect??'fade':transitionChoice;
 const [trimPreviewError,setTrimPreviewError]=useState('');
 const trimming=editPage==='main'&&editTool==='duration'&&current?.kind==='video';
@@ -1142,7 +1145,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </label>
 </div>:null}
 {playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
-{editPage==='main'?<><h3>写真の並び順</h3><div className="strip">{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions" role="group" aria-label="素材の並べ替え"><button disabled={selected===0} onClick={()=>move(selected,-1)}>← 前へ</button><button disabled={selected===photos.length-1} onClick={()=>move(selected,1)}>後ろへ →</button></div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{current&&<div className="editor">
+{editPage==='main'?<><h3>写真の並び順</h3><div className="strip">{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え"><button disabled={selected===0} onClick={()=>move(selected,-1)}>← 前へ</button><button disabled={selected===photos.length-1} onClick={()=>move(selected,1)}>後ろへ →</button>{submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{current&&<div className="editor">
 {current.kind!=='video'?<h3>選択中の写真：{selected+1}番目</h3>:null}
 
 {trimming?<div className="photoToolPanel videoTrim">

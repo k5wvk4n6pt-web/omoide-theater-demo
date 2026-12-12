@@ -623,3 +623,13 @@ input[type="file"][hidden]{display:none!important}
  text-align:center;
  font-size:.875rem;
 }
+
+.materialOrder {align-items:center}
+.materialSubmitter {
+ flex:1 1 0;
+ min-width:0;
+ overflow-wrap:anywhere;
+ font-size:.9rem;
+ line-height:1.45;
+ font-weight:600;
+}
