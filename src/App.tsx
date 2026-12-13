@@ -373,13 +373,13 @@ useEffect(()=>{
 },[musicSwitches]);
 const openingClip=opening==='upload'?openingMedia:null;
 const endingClip=endingStyle==='upload'?endingMedia:null;
-const intro=opening==='none'?0:opening==='upload'?openingClip?.duration??0:openingDuration;
+const baseIntro=opening==='none'?0:opening==='upload'?openingClip?.duration??0:openingDuration;
 const endingLead=endingClip?pageTurnVideoLead({...endingClip,effect:endingTransition},photos.length>0):0;
 const outro=endingStyle==='none'?0:endingStyle==='upload'?(endingClip?.duration??0)+endingLead:6;
 const playingCard=phase==='intro'?openingClip:phase==='outro'?endingClip:null;
 const playingVideo=phase==='photos'?photos[playIndex]?.kind==='video':playingCard?.kind==='video';
-const baseDurations=useMemo(()=>mode==='photo'?photos.map(p=>p.duration):photos.map(p=>p.kind==='video'?p.duration:Math.max(1,(musicSeconds-intro-outro-photos.filter(x=>x.kind==='video').reduce((a,b)=>a+b.duration,0))/Math.max(1,photos.filter(x=>x.kind!=='video').length))),[photos,mode,musicSeconds,intro,outro]);
-const videoLeads=useMemo(()=>photos.map((photo,index)=>pageTurnVideoLead(photo,index>0||intro>0)),[photos,intro]);
+const baseDurations=useMemo(()=>mode==='photo'?photos.map(p=>p.duration):photos.map(p=>p.kind==='video'?p.duration:Math.max(1,(musicSeconds-baseIntro-outro-photos.filter(x=>x.kind==='video').reduce((a,b)=>a+b.duration,0))/Math.max(1,photos.filter(x=>x.kind!=='video').length))),[photos,mode,musicSeconds,baseIntro,outro]);
+const videoLeads=useMemo(()=>photos.map((photo,index)=>pageTurnVideoLead(photo,index>0||baseIntro>0)),[photos,baseIntro]);
 const [syncRhythm,setSyncRhythm]=useState(false);
 const [analysis,setAnalysis]=useState<{key:string;data:Map<string,Awaited<ReturnType<typeof analyzeSong>>>;failed:boolean}>();
 const rhythmKey=syncRhythm?JSON.stringify([
@@ -402,28 +402,33 @@ useEffect(()=>{
  return ()=>{cancelled=true};
 },[rhythmKey]);
 const analyzing=syncRhythm&&analysis?.key!==rhythmKey;
-const computed=useMemo(()=>{
- if(!syncRhythm||analyzing||!analysis)return baseDurations;
- const starts=[intro];
+const {intro,computed}=useMemo(()=>{
+ if(!syncRhythm||analyzing||!analysis)return {intro:baseIntro,computed:baseDurations};
+ const starts=[baseIntro];
+ // Index zero is the opening. A boundary moves only between two flexible scenes.
  const fixed=new Set<number>();
+ if(!baseIntro||openingClip?.kind==='video')fixed.add(1);
  photos.forEach((photo,index)=>{
   starts.push(starts[index]+baseDurations[index]+videoLeads[index]);
   if(photo.kind==='video'||photo.pauseBgm){
-   fixed.add(index);
    fixed.add(index+1);
+   fixed.add(index+2);
   }
  });
  const tracks=musicSwitches.map(song=>{
   const index=song.anchor==='photo'?photos.findIndex(photo=>photo.id===song.photoId):-1;
-  if(index>=0)fixed.add(index);
+  if(index>=0)fixed.add(index+1);
   return {start:index>=0?starts[index]:song.start,offset:song.offset,rhythm:analysis.data.get(song.url)};
  }).sort((a,b)=>a.start-b.start);
  const first={start:bgmStart,offset:bgmOffset,
   rhythm:bgm==='file'&&audioFile?analysis.data.get(audioFile.url):undefined,
   period:bgm==='gentle'?1.3:bgm==='bright'?0.85:undefined};
  const includeFirst=bgm!=='none'&&bgmStart<(tracks[0]?.start??Infinity);
- return alignPhotos(baseDurations,starts,includeFirst?[first,...tracks]:tracks,fixed);
-},[syncRhythm,analyzing,analysis,baseDurations,intro,photos,videoLeads,musicSwitches,bgm,bgmStart,bgmOffset,audioFile]);
+ const [intro,...computed]=alignPhotos(
+  [baseIntro,...baseDurations],[0,...starts],includeFirst?[first,...tracks]:tracks,fixed
+ );
+ return {intro,computed};
+},[syncRhythm,analyzing,analysis,baseDurations,baseIntro,openingClip?.kind,photos,videoLeads,musicSwitches,bgm,bgmStart,bgmOffset,audioFile]);
 const sceneDurations=useMemo(()=>computed.map((seconds,index)=>seconds+videoLeads[index]),[computed,videoLeads]);
 const sceneStarts=useMemo(()=>{
  const starts=[intro];
@@ -1133,7 +1138,7 @@ async function makeMovie(){
  setPlaying(false);stopMusic();setExportError('');setExportProgress(0);setExporting(true);
  try{
   const {exportMovie}=await import('./exportMovie');
-  const {blob,extension}=await exportMovie({photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingDuration,openingMedia:openingClip,endingMedia:endingClip,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,musicCuts:audioFile?.cuts,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,onProgress:setExportProgress});
+  const {blob,extension}=await exportMovie({photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingDuration:intro,openingMedia:openingClip?{...openingClip,duration:intro}:null,endingMedia:endingClip,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,musicCuts:audioFile?.cuts,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,onProgress:setExportProgress});
   if(exportUrl.current)URL.revokeObjectURL(exportUrl.current);
   const url=URL.createObjectURL(blob);exportUrl.current=url;
   setExportResult({url,name:'omoide-theater.'+extension,blob});
@@ -1395,8 +1400,9 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {opening==='album'?<p className="note">📖 本編の切り替えは素材ごとに選択できます。</p>:null}
 {opening==='upload'?cardPicker('opening',openingMedia):opening==='none'?null:opening==='fuji_graduation'?<p className="note">画像に入っているタイトルを表示します。</p>:<label>オープニングタイトル<input value={title} onChange={e=>setTitle(e.target.value)}/></label>}<label>動画の向き<select value={aspect} onChange={e=>setAspect(e.target.value as typeof aspect)}><option value="wide">横型（16:9）</option><option value="vertical">縦型（9:16）</option><option value="square">正方形（1:1）</option></select></label><p className="note">オープニング演出とタイトルを選びます。タイトルは本編中には表示しません。</p></section>
 {intro>0 && openingClip?.kind!=='video' && (
- <label>オープニングの表示時間：{intro}秒
-  <input type="range" min="1" max="30" step="1" value={intro} onChange={event=>{
+ <label>オープニングの表示時間：{baseIntro}秒
+  {syncRhythm&&!analyzing&&photos.length>0&&<small>本編への切り替え：{intro.toFixed(2)}秒</small>}
+  <input type="range" min="1" max="30" step="1" value={baseIntro} onChange={event=>{
    const seconds=event.target.valueAsNumber;
    setPlaying(false);
    stopMusic();
@@ -1412,12 +1418,12 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  <input type="checkbox" checked={syncRhythm} onChange={event=>{
   if(playing)seekPreview(previewPosition);
   setSyncRhythm(event.target.checked);
- }}/> 曲のリズムに合わせて写真を切り替える
+ }}/> オープニングから曲のリズムに合わせる
 </label>
 {syncRhythm&&<p className="note" role="status">
  {analyzing?'曲のリズムを解析中…':analysis?.failed?'一部の曲を解析できませんでした。':
  bgm==='none'&&!musicSwitches.length?'BGMを選んでください。':
- '連続する写真の切り替えを、前後最大0.55秒の範囲で曲のアクセントに合わせます。'}
+ 'オープニングから最初の写真へ、その後も写真同士の切り替えを曲に合わせます（前後最大0.55秒）。'}
 </p>}
 <label>音楽の種類<select value={bgm} onChange={e=>{stopMusic();setBgm(e.target.value as typeof bgm)}}>
 <option value="gentle">やさしい音色（試作用オリジナル音）</option>
