@@ -722,24 +722,24 @@ function cutEditor(song:Song,track?:MusicSwitch){
    setMusicSeconds(length);
   }
  };
- const listen=(offset:number)=>{
+ const listen=(cuts:Cut[],join?:number)=>{
   stopMusic();
   setMusicError('');
-  void playPreviewAudio(song.url,offset,track,true);
+  void playPreviewAudio(song.url,0,track,{cuts,join});
  };
  return <MusicCuts key={song.url} song={song} change={change} listen={listen} stop={()=>stopMusic()} playing={musicPlaying}/>;
 }
-async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,once=false){
+async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,preview?:{cuts:Cut[];join?:number}){
  const request=++previewBgmRequest.current;
  try{
   const {ctx,master}=previewAudioContext();
   if(ctx.state!=='running')await ctx.resume();
-  const buffer=await loadSong(ctx,url,track?track.cuts:audioFile?.cuts);
+  const buffer=await loadSong(ctx,url,preview?.cuts??(track?track.cuts:audioFile?.cuts));
   if(request!==previewBgmRequest.current||soundCtx.current!==ctx)return;
   const source=ctx.createBufferSource();
   source.buffer=buffer;
-  source.loop=!once;
-  if(once) source.onended=()=>{
+  source.loop=!preview;
+  if(preview) source.onended=()=>{
    if(request===previewBgmRequest.current)stopMusic();
   };
   if(track){
@@ -748,7 +748,11 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,once
    source.connect(gain);gain.connect(master);
    activeSwitchGain.current={id:track.id,node:gain};
   }else source.connect(master);
-  source.start(0,offset%buffer.duration);
+  if(preview?.join!==undefined){
+   const from=Math.max(0,preview.join-3);
+   const until=Math.min(buffer.duration,preview.join+3);
+   source.start(0,from,until-from);
+  }else source.start(0,offset%buffer.duration);
   previewBgmSource.current=source;
   setMusicPlaying(true);
  }catch(error){

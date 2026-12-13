@@ -636,7 +636,16 @@ input[type="file"][hidden]{display:none!important}
 
 .musicCuts{margin:12px 0;padding:12px;border:1px solid #e6d7e2;border-radius:14px;background:#fffafc;font-size:14px}
 .musicCuts summary{font-weight:700;cursor:pointer;padding:6px 0;color:#87395d}
-.musicCuts .cutPosition{display:grid;grid-template-columns:auto minmax(0,1fr) 5em auto;align-items:center;gap:6px;margin:10px 0}
-.musicCuts .cutPosition input{width:100%;min-width:0;margin:0;padding:6px 2px;font-size:16px}
 .musicCuts .cutRow{border-top:1px solid #e6d7e2;margin-top:12px;padding-top:12px}
 .musicCuts button{margin-top:8px;padding:10px;font-size:14px}
+.cutTimes{display:flex;justify-content:space-between;gap:10px;font-variant-numeric:tabular-nums}
+.cutTimes strong{display:block;color:#953659;font-size:18px}
+.cutTimes label{min-width:0;flex:1}
+.cutRail{position:relative;height:14px;margin:23px 26px;background:#e8dce4;border-radius:6px}
+.cutRail span{position:absolute;top:0;height:100%}
+.cutSelected{background:#fb88ae}
+.cutRemoved{background:#807881}
+.cutGrip{position:absolute;top:50%;width:28px;height:44px;display:grid;place-items:center;color:white;background:#9e325c;border-radius:9px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:ew-resize;font-weight:bold}
+.cutLeft{transform:translate(-100%,-50%)}
+.cutRight{transform:translateY(-50%)}
+.musicCuts .cutAction{width:100%;min-height:44px}
