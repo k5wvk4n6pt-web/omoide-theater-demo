@@ -18,7 +18,7 @@ export function remaining(seconds:number,cuts:Cut[]=[]){
  return Math.round(cuts.reduce((length,c)=>length-c.end+c.start,seconds)*1000)/1000;
 }
 
-export async function loadSong(ctx:AudioContext,url:string,cuts:Cut[]=[]){
+export async function loadSong(ctx:BaseAudioContext,url:string,cuts:Cut[]=[]){
  const response=await fetch(url);
  if(!response.ok) throw Error('BGMを読み込めませんでした');
  const input=await ctx.decodeAudioData(await response.arrayBuffer());

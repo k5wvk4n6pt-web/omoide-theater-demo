@@ -1,3 +1,4 @@
+import {alignPhotos,analyzeSong} from './rhythm';
 import {MusicCuts} from './MusicCuts';
 import {loadSong,readCuts,remaining,type Song,type Cut} from './musicCuts';
 import {endingTransitions,readEndingTransition} from './endingTransition';
@@ -377,8 +378,52 @@ const endingLead=endingClip?pageTurnVideoLead({...endingClip,effect:endingTransi
 const outro=endingStyle==='none'?0:endingStyle==='upload'?(endingClip?.duration??0)+endingLead:6;
 const playingCard=phase==='intro'?openingClip:phase==='outro'?endingClip:null;
 const playingVideo=phase==='photos'?photos[playIndex]?.kind==='video':playingCard?.kind==='video';
-const computed=useMemo(()=>mode==='photo'?photos.map(p=>p.duration):photos.map(p=>p.kind==='video'?p.duration:Math.max(1,(musicSeconds-intro-outro-photos.filter(x=>x.kind==='video').reduce((a,b)=>a+b.duration,0))/Math.max(1,photos.filter(x=>x.kind!=='video').length))),[photos,mode,musicSeconds,intro,outro]);
+const baseDurations=useMemo(()=>mode==='photo'?photos.map(p=>p.duration):photos.map(p=>p.kind==='video'?p.duration:Math.max(1,(musicSeconds-intro-outro-photos.filter(x=>x.kind==='video').reduce((a,b)=>a+b.duration,0))/Math.max(1,photos.filter(x=>x.kind!=='video').length))),[photos,mode,musicSeconds,intro,outro]);
 const videoLeads=useMemo(()=>photos.map((photo,index)=>pageTurnVideoLead(photo,index>0||intro>0)),[photos,intro]);
+const [syncRhythm,setSyncRhythm]=useState(false);
+const [analysis,setAnalysis]=useState<{key:string;data:Map<string,Awaited<ReturnType<typeof analyzeSong>>>;failed:boolean}>();
+const rhythmKey=syncRhythm?JSON.stringify([
+ ...(bgm==='file'&&audioFile?[audioFile]:[]),...musicSwitches
+].map(({url,cuts})=>({url,cuts}))):'';
+useEffect(()=>{
+ if(!rhythmKey)return;
+ let cancelled=false;
+ async function analyze(){
+  const data=new Map<string,Awaited<ReturnType<typeof analyzeSong>>>();
+  let failed=false;
+  for(const song of JSON.parse(rhythmKey)){
+   if(cancelled)return;
+   try{data.set(song.url,await analyzeSong(song))}
+   catch{failed=true}
+  }
+  if(!cancelled)setAnalysis({key:rhythmKey,data,failed});
+ }
+ void analyze();
+ return ()=>{cancelled=true};
+},[rhythmKey]);
+const analyzing=syncRhythm&&analysis?.key!==rhythmKey;
+const computed=useMemo(()=>{
+ if(!syncRhythm||analyzing||!analysis)return baseDurations;
+ const starts=[intro];
+ const fixed=new Set<number>();
+ photos.forEach((photo,index)=>{
+  starts.push(starts[index]+baseDurations[index]+videoLeads[index]);
+  if(photo.kind==='video'||photo.pauseBgm){
+   fixed.add(index);
+   fixed.add(index+1);
+  }
+ });
+ const tracks=musicSwitches.map(song=>{
+  const index=song.anchor==='photo'?photos.findIndex(photo=>photo.id===song.photoId):-1;
+  if(index>=0)fixed.add(index);
+  return {start:index>=0?starts[index]:song.start,offset:song.offset,rhythm:analysis.data.get(song.url)};
+ }).sort((a,b)=>a.start-b.start);
+ const first={start:bgmStart,offset:bgmOffset,
+  rhythm:bgm==='file'&&audioFile?analysis.data.get(audioFile.url):undefined,
+  period:bgm==='gentle'?1.3:bgm==='bright'?0.85:undefined};
+ const includeFirst=bgm!=='none'&&bgmStart<(tracks[0]?.start??Infinity);
+ return alignPhotos(baseDurations,starts,includeFirst?[first,...tracks]:tracks,fixed);
+},[syncRhythm,analyzing,analysis,baseDurations,intro,photos,videoLeads,musicSwitches,bgm,bgmStart,bgmOffset,audioFile]);
 const sceneDurations=useMemo(()=>computed.map((seconds,index)=>seconds+videoLeads[index]),[computed,videoLeads]);
 const sceneStarts=useMemo(()=>{
  const starts=[intro];
@@ -956,7 +1001,7 @@ async function snapshotProject():Promise<StoredProject>{
   audioFile?getBlob(audioFile.url).then(blob=>({name:audioFile.name,seconds:audioFile.seconds,blob})):undefined,
   Promise.all([...musicSwitches,...cards].map(async m=>({id:m.id,blob:await getBlob(m.url)}))),
  ]);
- return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo}};
+ return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{syncRhythm,musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo}};
 }
 async function saveProject(){
  if(musicLoading||draftBusy)return;setDraftBusy(true);setDraftInfo('保存中…');
@@ -977,6 +1022,7 @@ function applyStoredProject(draft:StoredProject,targetId:string|null){
   });
   photosRef.current.forEach(p=>URL.revokeObjectURL(p.url));setPhotos(next);setSelected(0);setUndoStack([]);setRedoStack([]);setPlaying(false);setPreviewPosition(0);setScrubbing(false);
   const v=draft.settings;
+  setSyncRhythm(v.syncRhythm===true);
   setOpeningDuration(typeof v.openingDuration==="number" && v.openingDuration>=1 && v.openingDuration<=30 ? v.openingDuration : 6);
   setTitle(v.title as string);setEnding(v.ending as string);setEndingTransition(readEndingTransition(v.endingTransition));setEndingStyle(v.endingStyle==='fuji_graduation'||v.endingStyle==='none'||v.endingStyle==='upload'?v.endingStyle:'message');setSticker(v.sticker as string);setCurtainColor((v.curtainColor as typeof curtainColor)||'red');setOpening((v.opening as typeof opening)||(v.theme==='theater'?'curtain':'fade'));setMode(v.mode as typeof mode);setMusicSeconds(v.musicSeconds as number);setDuration(v.duration as number);setAspect(v.aspect as typeof aspect);setBgm(v.bgm as typeof bgm);setVolume(v.volume as number);setBgmStart(Math.max(0,Number(v.bgmStart)||0));setBgmOffset(Math.max(0,Number(v.bgmOffset)||0));setPauseBgmDuringVideo(v.pauseBgmDuringVideo!==false);
   function restoreCard(side:CardSide):CardMedia|null{
@@ -1076,7 +1122,7 @@ async function eraseProject(targetId:string){
 async function copyProject(targetId:string){
  try{await duplicateProject(targetId,id());await refreshProjects();setDraftInfo('作品を複製しました')}catch{setDraftInfo('複製できませんでした')}
 }
-function newProject(){setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
+function newProject(){setSyncRhythm(false);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
 
 async function makeMovie(){
  if(!photos.length||exporting)return;
@@ -1226,7 +1272,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </div>:null}
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
-<section className="sharedPreview"><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" onClick={startPreview}>{playing?'■ 停止':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
+<section className="sharedPreview"><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={analyzing&&!playing} onClick={startPreview}>{playing?'■ 停止':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
 {playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
   <div className="underlayClip">{endingUnderlay?<img src={endingUnderlay} alt="" style={{transform:'scale('+(lastMainPhoto?.zoom??1)+') translate('+(lastMainPhoto?.offsetX??0)+'%,'+(lastMainPhoto?.offsetY??0)+'%)'}}/>:null}</div>
 </div>:null}
@@ -1308,7 +1354,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {editTool==='text'?<div className="captionControls"><label>写真に表示する文字（プレビューで移動できます）<input value={current.caption??''} onChange={e=>update(selected,{caption:e.target.value})} placeholder="例：みんなと過ごした毎日"/></label><label>フォント<select value={current.captionFont??'sans-serif'} onChange={e=>update(selected,{captionFont:e.target.value})}><option value="sans-serif">ゴシック</option><option value="serif">明朝</option><option value="Yomogi, cursive">手書き風（やわらか）</option><option value="Zen Kurenaido, cursive">手書き風（すっきり）</option><option value="monospace">タイプライター</option></select></label><label>文字色<input type="color" value={current.captionColor??'#ffffff'} onChange={e=>update(selected,{captionColor:e.target.value})}/></label><label>文字の太さ<select value={current.captionWeight??700} onChange={e=>update(selected,{captionWeight:Number(e.target.value)})}><option value={400}>標準</option><option value={700}>太字</option><option value={900}>極太</option></select></label><label>文字サイズ：{current.captionSize??22}px<input type="range" min="12" max="52" value={current.captionSize??22} onChange={e=>update(selected,{captionSize:Number(e.target.value)})}/></label><label className="inlineOption"><input type="checkbox" checked={current.captionOutline??false} onChange={e=>update(selected,{captionOutline:e.target.checked})}/> 文字に縁取りを付ける</label>{current.captionOutline?<label>縁取りの色<input type="color" value={current.captionOutlineColor??'#222222'} onChange={e=>update(selected,{captionOutlineColor:e.target.value})}/></label>:null}<label className="inlineOption"><input type="checkbox" checked={current.captionBackground??false} onChange={e=>update(selected,{captionBackground:e.target.checked})}/> 文字の後ろに半透明の背景</label><label>文字の登場演出<select value={current.captionMotion??'none'} onChange={e=>update(selected,{captionMotion:e.target.value as Photo['captionMotion']})}><option value="none">なし</option><option value="fade">ふわっと現れる</option><option value="rise">下から現れる</option><option value="slide">横から流れる</option></select></label></div>:null}
 {editTool==='sticker'?<label>この写真のスタンプ<select value={current.sticker??sticker} onChange={e=>update(selected,{sticker:e.target.value})}><option value="none">なし</option>{Object.entries(symbols).map(([key,value])=><option key={key} value={key}>{value} {key}</option>)}</select></label>:null}
 {editTool==='transition'?<div className="transitionScopePanel"><strong>切り替えを設定する範囲</strong><div className="transitionScopeButtons"><button type="button" className={transitionScope==='one'?'chosen':''} onClick={()=>{setTransitionScope('one');setTransitionNotice('')}}>このページだけ</button><button type="button" className={transitionScope==='all'?'chosen':''} onClick={()=>{setTransitionScope('all');setTransitionChoice(displayedTransition);applyTransition('all',displayedTransition)}}>すべてのページ</button><button type="button" className={transitionScope==='chosen'?'chosen':''} onClick={()=>{setTransitionScope('chosen');setTransitionChoice(displayedTransition);setTransitionNotice('');setTransitionTargets(t=>t.length?t:[current.id])}}>選んだページ</button></div>{transitionScope==='chosen'?<div className="frameTargetGrid">{photos.map((p,i)=><label key={p.id} className="frameTarget"><input type="checkbox" checked={transitionTargets.includes(p.id)} onChange={e=>{setTransitionNotice('');setTransitionTargets(t=>e.target.checked?[...t,p.id]:t.filter(id=>id!==p.id))}}/>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}番</span></label>)}</div>:null}<label>切り替えを選ぶ<select value={displayedTransition} onChange={e=>{const value=e.target.value as Photo['effect'];setTransitionChoice(value);setTransitionNotice('');if(transitionScope==='one')applyTransition('one',value)}}><option value="none">なし</option><option value="zoom">ゆっくりズーム</option><option value="fade">フェード</option><option value="slide">スライド</option><option value="page">ページめくり</option><option value="heart">ハート</option><option value="curtain">カーテン</option><option value="wipe">ワイプ</option><option value="circle">円形</option><option value="blinds">ブラインド</option><option value="blur">ぼかし</option><option value="mosaic">モザイク</option><option value="random">ランダム</option></select></label><button type="button" disabled={transitionScope==='chosen'&&!transitionTargets.length} onClick={()=>{applyTransition(transitionScope,displayedTransition)}}>選択範囲に適用</button><p className="note">{transitionScope==='one'?'選択中の1枚に適用します。':transitionScope==='all'?'切り替えを変更したら「選択範囲に適用」で全ページに反映できます。':transitionTargets.length+'枚を選択中です。チェックを付けた素材だけに適用します。'}</p><div role="status">{transitionNotice}</div></div>:null}
-{editTool==='duration'&&current.kind!=='video'?<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/>{mode==='music'?<small>音楽の長さ基準では個別の秒数は反映されません</small>:null}</label>:null}
+{editTool==='duration'&&current.kind!=='video'?<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/>{syncRhythm&&<small>調整後：{computed[selected]?.toFixed(2)}秒</small>}{mode==='music'?<small>音楽の長さ基準では個別の秒数は反映されません</small>:null}</label>:null}
 {editTool==='position'?<><p className="note">プレビューを1本指で移動、2本指で拡大・縮小できます。</p><label>拡大：{Math.round((current.zoom??1)*100)}%<input type="range" min="1" max="3" step=".05" value={current.zoom??1} onChange={e=>update(selected,{zoom:Number(e.target.value)})}/></label><label>左右位置<input type="range" min="-60" max="60" value={current.offsetX??0} onChange={e=>update(selected,{offsetX:Number(e.target.value)})}/></label><label>上下位置<input type="range" min="-60" max="60" value={current.offsetY??0} onChange={e=>update(selected,{offsetY:Number(e.target.value)})}/></label><button type="button" onClick={()=>update(selected,{zoom:1,offsetX:0,offsetY:0})}>位置と拡大率をリセット</button></>:null}
 {editTool==='apply'?<><p className="note">選択中の写真の設定を全写真にコピーします。</p><button onClick={applyAll}>全写真に適用する</button></>:null}
 </div>:null}
@@ -1362,6 +1408,17 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </label>
 )}
 <section className="musicBox"><h3>🎵 BGMを選ぶ</h3>
+<label className="inlineOption">
+ <input type="checkbox" checked={syncRhythm} onChange={event=>{
+  if(playing)seekPreview(previewPosition);
+  setSyncRhythm(event.target.checked);
+ }}/> 曲のリズムに合わせて写真を切り替える
+</label>
+{syncRhythm&&<p className="note" role="status">
+ {analyzing?'曲のリズムを解析中…':analysis?.failed?'一部の曲を解析できませんでした。':
+ bgm==='none'&&!musicSwitches.length?'BGMを選んでください。':
+ '連続する写真の切り替えを、前後最大0.55秒の範囲で曲のアクセントに合わせます。'}
+</p>}
 <label>音楽の種類<select value={bgm} onChange={e=>{stopMusic();setBgm(e.target.value as typeof bgm)}}>
 <option value="gentle">やさしい音色（試作用オリジナル音）</option>
 <option value="bright">明るい音色（試作用オリジナル音）</option>
@@ -1403,7 +1460,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {endingStyle==='message' ? <label>最後に表示するメッセージ<textarea rows={2} maxLength={70} value={ending} onChange={e=>setEnding(e.target.value)} placeholder="ありがとう、たくさんの思い出"/></label> : null}
 </section><div className="editPageActions"><button onClick={()=>setEditPage('main')}>← 本編</button><button className="primary" onClick={()=>setEditPage('finish')}>次へ：完成・保存 →</button></div></>:null}{editPage==='finish'?<><h3>ムービーの長さ</h3><div className="mode"><label><input type="radio" checked={mode==='photo'} onChange={()=>setMode('photo')}/> 写真の表示時間を基準</label><label><input type="radio" checked={mode==='music'} onChange={()=>setMode('music')}/> 音楽の長さを基準</label></div>{mode==='photo'?<label>新しく追加する写真の初期表示時間：{duration}秒<input type="range" min="2" max="15" value={duration} onChange={e=>setDuration(Number(e.target.value))}/><button className="small" onClick={()=>setPhotos(p=>p.map(x=>({...x,duration})))}>全写真に適用</button></label>:<label>音楽の使用時間（秒）<input type="number" min="15" max="3600" value={musicSeconds} onChange={e=>setMusicSeconds(Math.max(15,Number(e.target.value)||15))}/></label>}<div className="summary">完成予定時間：約 {Math.floor(total/60)}分{Math.round(total%60)}秒（オープニング・エンディングを含む）</div><label>タイトル<input value={title} onChange={e=>setTitle(e.target.value)}/></label><section className="exportBox"><h3>🎬 動画を書き出す（試験機能）</h3>
 <p className="note">動画の元音声を残すか選べます。BGMと同時に流れる場合は音量にご注意ください。作成には動画の長さと同じ程度の時間がかかります。</p>
-<button className="primary" disabled={exporting||musicLoading||!photos.length} onClick={makeMovie}>{exporting?'動画を作成中… '+exportProgress+'%':'動画を作成する'}</button>
+<button className="primary" disabled={exporting||musicLoading||analyzing||!photos.length} onClick={makeMovie}>{exporting?'動画を作成中… '+exportProgress+'%':'動画を作成する'}</button>
 {exporting?<progress max="100" value={exportProgress} style={{width:'100%'}}/>:null}
 {exportError?<p className="musicError" role="alert">{exportError}</p>:null}
 {exportResult?<div><p>動画ができました（{exportResult.name}）</p><video src={exportResult.url} controls playsInline style={{width:'100%',maxHeight:320,background:'#211629'}}/><div className="actions">
