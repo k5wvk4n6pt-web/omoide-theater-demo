@@ -5,7 +5,7 @@ import type {Nameplate} from './nameplate';
 import {clipGainValue} from './audioVolume';
 
 export type ExportPhoto={pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
-export type ExportOptions={photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
+export type ExportOptions={photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingDuration?:number;openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function loadImage(url:string){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('写真を読み込めませんでした'));img.src=url})}
 function drawPageMedia(ctx: CanvasRenderingContext2D, media: HTMLImageElement | HTMLVideoElement | ImageBitmap, w: number, h: number, photo: ExportPhoto, animationScale = 1, animationShift = 0) {
@@ -62,7 +62,7 @@ function startMovieRecorder(stream: MediaStream): MediaRecorder {
  throw Error('このブラウザでは動画の記録を開始できませんでした。別のブラウザでお試しください。');
 }
 export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:string}>{
- const intro=o.opening==='none'||o.opening==='upload'?0:6;
+ const intro=o.opening==='none'||o.opening==='upload'?0:(o.openingDuration??6);
  const outro=o.endingStyle==='none'||o.endingStyle==='upload'?0:6;
  const openingMedia=o.opening==='upload'&&o.openingMedia?[{...o.openingMedia,sticker:'none'}]:[];
  const endingMedia=o.endingStyle==='upload'&&o.endingMedia?[{...o.endingMedia,effect:o.endingTransition??'none',sticker:'none'}]:[];
@@ -170,7 +170,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    }
    ctx.fillStyle='#1c1425';ctx.fillRect(0,0,w,h);
    if(elapsed<intro){
-    paintOpening(ctx,w,h,elapsed);
+    paintOpening(ctx,w,h,elapsed*6/intro);
    }else if(outro>0&&elapsed>=total-outro){
     const t=elapsed-(total-outro);
     const effect=o.endingTransition??'none';

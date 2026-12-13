@@ -12,9 +12,9 @@
 @keyframes photoSlide{from{translate:5% 0;scale:1.06}to{translate:-5% 0;scale:1.06}}
 .curtainOverlay{position:absolute;inset:0;z-index:3;overflow:hidden;pointer-events:none}
 .curtainPanel{position:absolute;top:0;bottom:0;width:51%;background:repeating-linear-gradient(90deg,#470c20 0%,#9c2545 9%,#5c112b 17%,#b02c4b 24%,#590f29 32%);box-shadow:inset 0 0 25px #1a0719}
-.curtainLeft{left:0;animation:curtainOpenLeft 6s ease-in-out forwards}
-.curtainRight{right:0;animation:curtainOpenRight 6s ease-in-out forwards}
-.curtainCaption{position:absolute;z-index:4;top:42%;left:0;right:0;text-align:center;color:#fff6df;font-size:clamp(15px,4vw,26px);font-weight:700;text-shadow:0 2px 7px #27020f;animation:curtainTitle 6s ease-in-out forwards}
+.curtainLeft{left:0;animation:curtainOpenLeft var(--opening-duration,6s) ease-in-out forwards}
+.curtainRight{right:0;animation:curtainOpenRight var(--opening-duration,6s) ease-in-out forwards}
+.curtainCaption{position:absolute;z-index:4;top:42%;left:0;right:0;text-align:center;color:#fff6df;font-size:clamp(15px,4vw,26px);font-weight:700;text-shadow:0 2px 7px #27020f;animation:curtainTitle var(--opening-duration,6s) ease-in-out forwards}
 @keyframes curtainOpenLeft{0%,24%{transform:translateX(0)}92%,100%{transform:translateX(-102%)}}
 @keyframes curtainOpenRight{0%,24%{transform:translateX(0)}92%,100%{transform:translateX(102%)}}
 @keyframes curtainTitle{0%,20%{opacity:0}30%,65%{opacity:1}90%,100%{opacity:0}}
