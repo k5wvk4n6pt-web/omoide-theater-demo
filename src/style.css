@@ -633,3 +633,10 @@ input[type="file"][hidden]{display:none!important}
  line-height:1.45;
  font-weight:600;
 }
+
+.musicCuts{margin:12px 0;padding:12px;border:1px solid #e6d7e2;border-radius:14px;background:#fffafc;font-size:14px}
+.musicCuts summary{font-weight:700;cursor:pointer;padding:6px 0;color:#87395d}
+.musicCuts .cutPosition{display:grid;grid-template-columns:auto minmax(0,1fr) 5em auto;align-items:center;gap:6px;margin:10px 0}
+.musicCuts .cutPosition input{width:100%;min-width:0;margin:0;padding:6px 2px;font-size:16px}
+.musicCuts .cutRow{border-top:1px solid #e6d7e2;margin-top:12px;padding-top:12px}
+.musicCuts button{margin-top:8px;padding:10px;font-size:14px}

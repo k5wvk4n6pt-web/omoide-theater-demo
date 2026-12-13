@@ -1,3 +1,28 @@
+import {loadSong,type Cut} from './musicCuts';
+
+type Player=Pick<HTMLAudioElement,'play'|'pause'>;
+
+async function musicPlayer(ctx:AudioContext,gain:GainNode,url:string,offset:number,cuts?:Cut[]):Promise<Player>{
+ if(cuts?.length){
+  const buffer=await loadSong(ctx,url,cuts);
+  const source=ctx.createBufferSource();
+  source.buffer=buffer;
+  source.loop=true;
+  source.connect(gain);
+  let playing=false;
+  return {
+   async play(){source.start(0,offset%buffer.duration);playing=true},
+   pause(){if(playing)source.stop();playing=false}
+  };
+ }
+ const audio=new Audio(url);
+ audio.loop=true;
+ const seek=()=>{audio.currentTime=Math.min(offset,Math.max(0,audio.duration-.1))};
+ if(audio.readyState>=1)seek();
+ else audio.addEventListener('loadedmetadata',seek,{once:true});
+ ctx.createMediaElementSource(audio).connect(gain);
+ return audio;
+}
 import type {EndingTransition} from './endingTransition';
 import {PAGE_TURN_SECONDS,pageTurnVideoLead} from './pageTurn';
 import {nameplateArtwork,nameplateWidth,nameplateRatio,drawNameplateArtwork,drawNameplateText} from './nameplate';
@@ -5,7 +30,7 @@ import type {Nameplate} from './nameplate';
 import {clipGainValue} from './audioVolume';
 
 export type ExportPhoto={pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
-export type ExportOptions={photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingDuration?:number;openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
+export type ExportOptions={photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingDuration?:number;openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;musicCuts?:Cut[];voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{cuts?:Cut[];id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function loadImage(url:string){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('写真を読み込めませんでした'));img.src=url})}
 function drawPageMedia(ctx: CanvasRenderingContext2D, media: HTMLImageElement | HTMLVideoElement | ImageBitmap, w: number, h: number, photo: ExportPhoto, animationScale = 1, animationShift = 0) {
@@ -123,9 +148,9 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
  if(fontNames.length&&document.fonts){await Promise.all(fontNames.map(async name=>{try{await document.fonts.load('24px "'+name+'"','あいうえお思い出');}catch{throw new Error('手書きフォントを読み込めませんでした。通信状態を確認してもう一度お試しください')}}))}
 
  const stream=canvas.captureStream(24);
- let ac:AudioContext|null=null,interval:number|undefined,audio:HTMLAudioElement|undefined,bgmGain:GainNode|null=null;
+ let ac:AudioContext|null=null,interval:number|undefined,audio:Player|undefined,bgmGain:GainNode|null=null;
  let voiceSource:AudioBufferSourceNode|undefined;
- const extraTracks:{audio:HTMLAudioElement;gain:GainNode;start:number;end:number;volume:number;fade:number;started:boolean}[]=[];
+ const extraTracks:{audio:Player;gain:GainNode;start:number;end:number;volume:number;fade:number;started:boolean}[]=[];
  try{
   const hasSourceAudio=o.photos.some(p=>p.kind==='video'&&p.keepAudio!==false);
   if(o.voiceMix||(o.bgm!=='none'&&o.volume>0)||hasSourceAudio||(o.musicSwitches?.length??0)>0){
@@ -137,16 +162,27 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    }
    if(hasSourceAudio){videos.forEach((v,i)=>{if(v&&o.photos[i].keepAudio!==false){v.muted=false;const source=ac!.createMediaElementSource(v);const clipGain=ac!.createGain();clipGain.gain.value=clipGainValue(o.photos[i].audioVolume);source.connect(clipGain);clipGain.connect(dest)}})}
    if(o.bgm!=='none'&&o.volume>0){const gain=ac.createGain();bgmGain=gain;gain.gain.value=0;gain.connect(dest);
-   if(o.bgm==='file'&&o.audioUrl){audio=new Audio(o.audioUrl);audio.loop=true;const offset=Math.max(0,o.bgmOffset??0);const seek=()=>{try{audio!.currentTime=Math.min(offset,Math.max(0,(audio!.duration||0)-.1))}catch{}};audio.addEventListener('loadedmetadata',seek,{once:true});if(audio.readyState>=1)seek();const src=ac.createMediaElementSource(audio);src.connect(gain);await ac.resume();await audio.play()}
+   if(o.bgm==='file'&&o.audioUrl){audio=await musicPlayer(ac,gain,o.audioUrl,o.bgmOffset??0,o.musicCuts);await ac.resume()}
    else if(o.bgm!=='file'){await ac.resume();const notes=o.bgm==='gentle'?[261.63,329.63,392,523.25,392,329.63,293.66,349.23]:[392,493.88,587.33,783.99,659.25,587.33,493.88,523.25];let i=0;const play=()=>{if(!ac||ac.state==='closed')return;const oscillator=ac.createOscillator(),envelope=ac.createGain(),now=ac.currentTime;oscillator.type=o.bgm==='gentle'?'sine':'triangle';oscillator.frequency.value=notes[i++%notes.length];envelope.gain.setValueAtTime(.0001,now);envelope.gain.exponentialRampToValueAtTime(.10,now+.12);envelope.gain.exponentialRampToValueAtTime(.0001,now+1.1);oscillator.connect(envelope);envelope.connect(gain);oscillator.start(now);oscillator.stop(now+1.12)};play();interval=window.setInterval(play,o.bgm==='gentle'?1300:850)}
    }
-   for(const [i,m] of (o.musicSwitches??[]).entries()){const next=o.musicSwitches?.[i+1];const a=new Audio(m.url);a.loop=true;const offset=Math.max(0,m.offset||0);const seek=()=>{try{a.currentTime=Math.min(offset,Math.max(0,(a.duration||0)-.1))}catch{}};a.addEventListener('loadedmetadata',seek,{once:true});if(a.readyState>=1)seek();const src=ac.createMediaElementSource(a);const gain=ac.createGain();gain.gain.value=0;src.connect(gain);gain.connect(dest);extraTracks.push({audio:a,gain,start:Math.max(0,m.start),end:next?Math.max(0,next.start):Infinity,volume:Math.max(0,Math.min(1,m.volume/100)),fade:Math.max(0,Math.min(5,m.fade)),started:false})}
+   for(const [i,m] of (o.musicSwitches??[]).entries()){const next=o.musicSwitches?.[i+1];
+    const gain=ac.createGain();
+    gain.gain.value=0;
+    gain.connect(dest);
+    const a=await musicPlayer(ac,gain,m.url,m.offset,m.cuts);
+    extraTracks.push({audio:a,gain,start:Math.max(0,m.start),end:next?Math.max(0,next.start):Infinity,volume:Math.max(0,Math.min(1,m.volume/100)),fade:Math.max(0,Math.min(5,m.fade)),started:false})}
    await ac.resume();
    dest.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
+  }
+  let musicStarted=false;
+  if(audio && !o.bgmStart){
+   await audio.play();
+   musicStarted=true;
   }
   const chunks:BlobPart[]=[];const recorder=startMovieRecorder(stream);
   const mime=recorder.mimeType;
   const result=new Promise<Blob>((resolve,reject)=>{recorder.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)};recorder.onerror=()=>reject(Error('動画の記録中にエラーが発生しました'));recorder.onstop=()=>resolve(new Blob(chunks,{type:mime.split(';')[0]}))});
+
   voiceSource?.start();
   let renderedVideoFrames=0;const total=intro+outro+sceneDurations.reduce((a,b)=>a+b,0);const start=performance.now();
   function paintOpening(ctx:CanvasRenderingContext2D,w:number,h:number,time:number){
@@ -163,6 +199,10 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    const pauseBgm=elapsed>=intro&&(outro===0||elapsed<total-outro)&&
     (clip?.pauseBgm===true||(o.pauseBgmDuringVideo&&clip?.kind==='video'));
    if(extraTracks.length){for(const track of extraTracks){if(elapsed>=track.start&&!track.started){track.started=true;void track.audio.play().catch(()=>{})}if(elapsed>=track.end&&track.started){track.audio.pause()}const inRange=elapsed>=track.start&&elapsed<track.end;const fadeIn=track.fade>0?Math.min(1,Math.max(0,(elapsed-track.start)/track.fade)):1;const fadeOut=Number.isFinite(track.end)&&track.fade>0?Math.min(1,Math.max(0,(track.end-elapsed)/track.fade)):1;const target=inRange&&!pauseBgm?track.volume*(o.volume/100)*Math.min(fadeIn,fadeOut):0;track.gain.gain.setTargetAtTime(target,ac!.currentTime,.025)}}
+   if(audio && !musicStarted && elapsed>=(o.bgmStart??0)){
+    musicStarted=true;
+    void audio.play().catch(()=>{});
+   }
    if(bgmGain){const firstSwitch=o.musicSwitches?.[0]?.start??Infinity;const target=elapsed<(o.bgmStart??0)||elapsed>=firstSwitch||pauseBgm?0:o.volume/100;if(Math.abs(bgmGain.gain.value-target)>.001)bgmGain.gain.setTargetAtTime(target,ac!.currentTime,.035)}
    if(lastVideoIndex>=0&&(elapsed<intro||outro>0&&elapsed>=total-outro||clipIndex!==lastVideoIndex)){
     videos[lastVideoIndex]?.pause();
@@ -238,5 +278,5 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    await sleep(1000/24);
   }
   await sleep(250);recorder.stop();const blob=await result;if(o.photos.some(p=>p.kind==='video')&&renderedVideoFrames===0)throw Error('動画の映像を取得できませんでした。黒い画面の動画を保存しないため、書き出しを中止しました。');if(!blob.size)throw Error('動画ファイルが空でした');o.onProgress(100);return {blob,extension:mime.includes('mp4')?'mp4':'webm'};
- }finally{if(typeof videos!=='undefined')videos.forEach(v=>v?.pause());if(interval!==undefined)clearInterval(interval);if(audio)audio.pause();if(ac&&ac!==o.voiceMix?.context)void ac.close();stream.getTracks().forEach(track=>track.stop())}
+ }finally{if(typeof videos!=='undefined')videos.forEach(v=>v?.pause());if(interval!==undefined)clearInterval(interval);if(audio)audio.pause();extraTracks.forEach(track=>track.audio.pause());if(ac&&ac!==o.voiceMix?.context)void ac.close();stream.getTracks().forEach(track=>track.stop())}
 }
