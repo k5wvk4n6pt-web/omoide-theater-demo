@@ -1105,21 +1105,56 @@ async function copyShareLink(){
   setShareNotice('選択した共有リンクをコピーしてください。');
  }
 }
+const [openingShare,setOpeningShare]=useState(()=>window.location.hash.startsWith('#share='));
+const [shareError,setShareError]=useState('');
+const [transfer,setTransfer]=useState({bytes:0,total:0});
+const [retryShare,setRetryShare]=useState(0);
 useEffect(()=>{
- let active=true;
- const token=shareTokenFromHash(window.location.hash);
- if(!token)return;
- setDraftBusy(true);setDraftInfo('共有作品を読み込み中…');
- void loadSharedProject(token).then(({project,etag})=>{
-  if(!active)return;
-  applyStoredProject(project,null);
-  setShared({token,etag});setEditPage('main');
-  setDraftInfo('');setShareNotice('共有作品を開きました。');
- }).catch(error=>{
-  if(active)setDraftInfo(error instanceof Error?error.message:'共有作品を読み込めませんでした。');
- }).finally(()=>{if(active)setDraftBusy(false)});
- return()=>{active=false};
-},[]);
+ let request:AbortController|undefined;
+ function openLink(){
+  request?.abort();
+  request=undefined;
+  if(!window.location.hash.startsWith('#share=')){
+   setOpeningShare(false);
+   setDraftBusy(false);
+   return;
+  }
+  const token=shareTokenFromHash(window.location.hash);
+  setOpeningShare(true);
+  setShareError('');
+  setTransfer({bytes:0,total:0});
+  if(!token){
+   setDraftBusy(false);
+   setShareError('共有リンクが途中で切れています。リンク全体を開いてください。');
+   return;
+  }
+  const controller=new AbortController();
+  request=controller;
+  const {signal}=controller;
+  setDraftBusy(true);
+  void loadSharedProject(token,signal,(bytes,total)=>{
+   if(!signal.aborted)setTransfer({bytes,total});
+  }).then(({project,etag})=>{
+   if(signal.aborted)return;
+   applyStoredProject(project,null);
+   setShared({token,etag});
+   setShareConflict(false);
+   setEditPage('main');
+   setDraftInfo('');
+   setShareNotice('共有作品を開きました。');
+   setOpeningShare(false);
+   window.scrollTo(0,0);
+  }).catch(error=>{
+   if(!signal.aborted)setShareError(error instanceof Error?error.message:'共有作品を読み込めませんでした。');
+  }).finally(()=>{if(!signal.aborted)setDraftBusy(false)});
+ }
+ openLink();
+ window.addEventListener('hashchange',openLink);
+ return ()=>{
+  request?.abort();
+  window.removeEventListener('hashchange',openLink);
+ };
+},[retryShare]);
 async function eraseProject(targetId:string){
  if(!window.confirm('この作品の保存データを削除しますか？'))return;
  try{await deleteProject(targetId);if(projectId===targetId)setProjectId(null);await refreshProjects();setDraftInfo('作品を削除しました')}catch{setDraftInfo('削除できませんでした')}
@@ -1225,6 +1260,25 @@ const graduationArtwork = new URL('./assets/graduation-crayon-opening.webp', imp
 const editorTitle = new URL('../graduation-editor-title.jpeg', import.meta.url).href;
 const editorLandscape = import.meta.env.BASE_URL + 'artwork/graduation-editor-landscape.webp';
 const editorArtwork = import.meta.env.BASE_URL + 'artwork/graduation-editor-parts.webp';
+if(openingShare){
+ const mb=(size:number)=>(size/1000000).toFixed(1)+' MB';
+ return <main className="theaterEditor">
+  <header className="graduationEditorHeader"><img src={editorTitle} alt="卒園ムービー"/></header>
+  <section className="panel">
+   <h2>ムービーを作成</h2>
+   {shareError?<div role="alert">
+    <p>{shareError}</p>
+    <button className="primary" onClick={()=>setRetryShare(n=>n+1)}>もう一度読み込む</button>
+    <button onClick={()=>{leaveSharedProject();setOpeningShare(false);setStep('home')}}>ホームに戻る</button>
+   </div>:<>
+    <p role="status">共有作品を読み込んでいます。完了すると編集画面が開きます。</p>
+    <progress aria-label="共有作品の読み込み" style={{width:'100%',accentColor:'#984666'}}
+     max={transfer.total||1} value={transfer.total?transfer.bytes:undefined}/>
+    {transfer.bytes>0&&<p>{mb(transfer.bytes)}{transfer.total>0?' / '+mb(transfer.total):''}</p>}
+   </>}
+  </section>
+ </main>;
+}
 return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {step!=='home'?<header className="graduationEditorHeader">
   <img src={editorTitle} width={1536} height={955} alt="卒園ムービー。みんなの思い出を、ひとつに。"/>

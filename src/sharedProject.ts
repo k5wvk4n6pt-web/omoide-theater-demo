@@ -120,10 +120,29 @@ async function requestProject(token: string, options: RequestInit = {}) {
  return response;
 }
 
-export async function loadSharedProject(token: string) {
- const response = await requestProject(token);
- const etag = revision(response);
- return {etag, project: await decodeProject(await response.blob())};
+export async function loadSharedProject(token:string, signal?:AbortSignal, progress?:(bytes:number,total:number)=>void){
+ const response=await requestProject(token,{signal});
+ const etag=revision(response);
+ if(!progress||!response.body)return {etag,project:await decodeProject(await response.blob())};
+ const reader=response.body.getReader();
+ const total=Number(response.headers.get('Content-Length'))||0;
+ const parts:BlobPart[]=[];
+ let bytes=0;
+ progress(bytes,total);
+ try{
+  while(true){
+   const {done,value}=await reader.read();
+   if(done)break;
+   bytes+=value.byteLength;
+   if(bytes>limit)throw Error('共有作品の容量が上限を超えています。');
+   parts.push(value);
+   progress(bytes,total);
+  }
+ }catch{
+  await reader.cancel().catch(()=>{});
+  throw Error('共有作品の読み込みが中断されました。もう一度お試しください。');
+ }
+ return {etag,project:await decodeProject(new Blob(parts))};
 }
 
 export async function saveSharedProject(token: string, etag: string | null, project: StoredProject) {
