@@ -331,6 +331,7 @@ const synthOutput=useRef<GainNode|null>(null);
 const activeSwitchGain=useRef<{id:string;node:GainNode}|null>(null);
 const synthTimer=useRef<number|null>(null);
 const [bgm,setBgm]=useState<'none'|'gentle'|'bright'|'file'>('gentle');
+const [musicLoading,setMusicLoading]=useState(false);
 const [audioFile,setAudioFile]=useState<{name:string;url:string;seconds:number}|null>(null);
 const [volume,setVolume]=useState(65);
 const [bgmStart,setBgmStart]=useState(0);
@@ -811,7 +812,6 @@ useEffect(()=>{
 },[playing,phase,playIndex,sceneKey,titleCardStill,previewMedia?.url,sceneOffset,scrubVideoTime,playingVideo,videoLeads[playIndex],endingLead]);
 useEffect(()=>{setSubtitleTime(playing?Math.max(0,sceneOffset-(videoLeads[playIndex]??0)):0)},[playIndex,selected,sceneKey]);
 useEffect(()=>{if(!playing||phase!=='photos'||(photos[playIndex]?.kind==='video'&&previewVideoScene!==sceneKey))return;const start=performance.now();const timer=window.setInterval(()=>setSubtitleTime(Math.min(computed[playIndex]??5,Math.max(0,sceneOffset-(videoLeads[playIndex]??0))+(performance.now()-start)/1000)),100);return()=>clearInterval(timer)},[playing,phase,playIndex,sceneKey,previewVideoScene,sceneOffset]);
-async function addMusicSwitch(files:FileList|null){const file=files?.[0];if(!file)return;const url=URL.createObjectURL(file);const seconds=await new Promise<number>(resolve=>{const a=new Audio();a.preload='metadata';a.onloadedmetadata=()=>resolve(Number.isFinite(a.duration)?Math.round(a.duration):0);a.onerror=()=>resolve(0);a.src=url});setMusicSwitches(v=>[...v,{id:id(),name:file.name,url,seconds,start:Math.min(total,6),anchor:'time',offset:0,volume:100,fade:1}])}
 function seekPreview(position:number){
  setScrubbing(true);
  setPlaying(false);
@@ -886,7 +886,7 @@ async function snapshotProject():Promise<StoredProject>{
  return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo}};
 }
 async function saveProject(){
- if(!photos.length||draftBusy)return;setDraftBusy(true);setDraftInfo('保存中…');
+ if(musicLoading||draftBusy)return;setDraftBusy(true);setDraftInfo('保存中…');
  try{
   const draft=await snapshotProject();
   const targetId=projectId??id();
@@ -1027,14 +1027,54 @@ async function shareMovie(){
  try{if(navigator.canShare?.({files:[file]})&&navigator.share){await navigator.share({files:[file],title:'おもいでシアター'});return}}catch(e){if(e instanceof Error&&e.name==='AbortError')return}
  const link=document.createElement('a');link.href=exportResult.url;link.download=exportResult.name;link.click();
 }
-function importMusic(files:FileList|null){
- const file=files?.[0];if(!file)return;
- if(!file.type.startsWith('audio/')&&!/\\.(mp3|m4a|wav|aac|ogg)$/i.test(file.name)){setMusicError('音声ファイルを選んでください');return}
- stopMusic();setMusicError('');
- const url=URL.createObjectURL(file);
- const probe=new Audio();probe.preload='metadata';probe.src=url;
- probe.onloadedmetadata=()=>{const seconds=Number.isFinite(probe.duration)?Math.round(probe.duration):0;setAudioFile({name:file.name,url,seconds});setBgm('file');if(seconds>12)setMusicSeconds(seconds)};
- probe.onerror=()=>{URL.revokeObjectURL(url);setMusicError('音楽ファイルを読み取れませんでした')};
+async function importMusic(files:FileList|null,asSwitch=false){
+ const file=files?.[0];
+ if(!file||musicLoading||draftBusy)return;
+ if(!file.type.startsWith('audio/')&&!/\.(mp3|m4a|wav|aac|ogg)$/i.test(file.name)){
+  setMusicError('音声ファイルを選んでください');
+  return;
+ }
+ setMusicLoading(true);
+ setMusicError('');
+ setDraftInfo('');
+ let url='';
+ try{
+  // Keep a copy independent of the mobile file picker's temporary file.
+  const blob=new Blob([await file.arrayBuffer()],{type:file.type});
+  url=URL.createObjectURL(blob);
+  const seconds=await new Promise<number>((resolve,reject)=>{
+   const probe=new Audio();
+   const timer=window.setTimeout(()=>finish(false),15000);
+   function finish(ok:boolean){
+    clearTimeout(timer);
+    probe.onloadedmetadata=null;
+    probe.onerror=null;
+    if(ok)resolve(Number.isFinite(probe.duration)?Math.round(probe.duration):0);
+    else reject(Error('音楽ファイルを読み取れませんでした'));
+    probe.removeAttribute('src');
+   }
+   probe.preload='metadata';
+   probe.onloadedmetadata=()=>finish(true);
+   probe.onerror=()=>finish(false);
+   probe.src=url;
+  });
+  const track={name:file.name,url,seconds};
+  if(asSwitch){
+   const next:MusicSwitch={...track,id:id(),start:Math.min(total,6),anchor:'time',offset:0,volume:100,fade:1};
+   setMusicSwitches(current=>[...current,next]);
+  }else{
+   stopMusic();
+   setAudioFile(track);
+   setBgm('file');
+   setBgmOffset(0);
+   if(seconds>12)setMusicSeconds(seconds);
+  }
+ }catch{
+  if(url)URL.revokeObjectURL(url);
+  setMusicError('音楽ファイルを読み取れませんでした。もう一度選んでください。');
+ }finally{
+  setMusicLoading(false);
+ }
 }
 useEffect(()=>{if(!playing)stopMusic()},[playing]);
 const pauseBgmForScene=(phase==='photos'&&photos[playIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&playingVideo);
@@ -1196,12 +1236,12 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 <div className="photoToolGrid">{([['text','T','文字'],['subtitles','▤','字幕'],['sticker','☺','スタンプ'],['transition','⇄','切り替え'],['duration','◷','表示時間'],['position','⛶','拡大・移動'],['apply','▢','一括適用'],['nameplate','名','ネームプレート']] as const).map(([key,icon,label])=><button key={key} className={editTool===key?'chosen':''} onClick={()=>{setScrubbing(false);if(key==='transition'){setTransitionScope('one');setTransitionChoice(current.effect);setTransitionNotice('')}setEditTool(editTool===key?null:key)}}><span>{icon}</span><small>{key==='duration'&&current.kind==='video'?'トリミング':label}</small></button>)}</div>
 <div className="actions"><button className="danger" disabled={importing||draftBusy||exporting} onClick={()=>remove(selected)}>削除</button></div>{mode==='photo'&&current.kind!=='video'&&<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/></label>}</div>}</>:null}
 
-<div className="actions" role="group" aria-label="途中保存"><button onClick={saveProject} disabled={draftBusy||importing}>{draftBusy?'処理中…':'途中保存'}</button>{projectId?<button onClick={()=>restoreProject(projectId)} disabled={draftBusy||importing}>保存した状態に戻す</button>:null}
-<button disabled={importing||draftBusy||shareConflict} onClick={saveOnline}>{shared?'共有作品を保存':'ネットに保存して共有'}</button>
+<div className="actions" role="group" aria-label="途中保存"><button onClick={saveProject} disabled={draftBusy||importing||musicLoading}>{draftBusy?'処理中…':'途中保存'}</button>{projectId?<button onClick={()=>restoreProject(projectId)} disabled={draftBusy||importing||musicLoading}>保存した状態に戻す</button>:null}
+<button disabled={importing||draftBusy||musicLoading||shareConflict} onClick={saveOnline}>{shared?'共有作品を保存':'ネットに保存して共有'}</button>
 </div>
 {shared?<div className="shareBox">
  <label>共有リンク<input ref={shareLinkField} type="text" value={sharedLink(shared.token)} readOnly onFocus={e=>e.currentTarget.select()}/></label>
- <div className="actions"><button onClick={copyShareLink}>共有リンクをコピー</button><button disabled={draftBusy||importing} onClick={reloadShared}>共有先の最新版を開く</button></div>
+ <div className="actions"><button onClick={copyShareLink}>共有リンクをコピー</button><button disabled={draftBusy||importing||musicLoading} onClick={reloadShared}>共有先の最新版を開く</button></div>
  <p className="note">リンクを知っている人は、写真や動画を見て作品を編集できます。</p>
  <div className="actions">
   <a className="downloadLink" target="_blank" rel="noreferrer" href={submissionSite+'manage#project='+shared.token}>きく組の提出データを追加</a>
@@ -1241,11 +1281,12 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 <option value="bright">明るい音色（試作用オリジナル音）</option>
 <option value="file">自分の音楽ファイル</option>
 <option value="none">音楽なし</option></select></label>
-<div className="actions"><button onClick={()=>musicInput.current?.click()}>＋ 音楽ファイルを選ぶ</button><button disabled={bgm==='none'||(bgm==='file'&&!audioFile)} onClick={()=>musicPlaying?stopMusic():playMusic()}>{musicPlaying?'■ BGM停止':'♪ BGMを試聴'}</button></div>
+<div className="actions"><button disabled={musicLoading||draftBusy} onClick={()=>musicInput.current?.click()}>＋ 音楽ファイルを選ぶ</button><button disabled={bgm==='none'||(bgm==='file'&&!audioFile)} onClick={()=>musicPlaying?stopMusic():playMusic()}>{musicPlaying?'■ BGM停止':'♪ BGMを試聴'}</button></div>
+{musicLoading?<p role="status">音楽を読み込み中…</p>:null}
 {audioFile?<p className="note">読み込み済み：{audioFile.name}（{audioFile.seconds||'不明'}秒）</p>:null}
 <label>BGMを動画の何秒目から流す？：{bgmStart}秒<input type="range" min="0" max={Math.max(0,Math.ceil(total))} step="1" value={Math.min(bgmStart,Math.ceil(total))} onChange={e=>setBgmStart(Number(e.target.value))}/><input type="number" min="0" max={Math.ceil(total)} value={bgmStart} onChange={e=>setBgmStart(Math.max(0,Math.min(Math.ceil(total),Number(e.target.value)||0)))}/></label>
 {bgm==='file'&&audioFile?<label>曲のどの位置から使う？：{bgmOffset}秒<input type="range" min="0" max={Math.max(0,Math.floor(audioFile.seconds)-1)} step="1" value={Math.min(bgmOffset,Math.max(0,Math.floor(audioFile.seconds)-1))} onChange={e=>setBgmOffset(Number(e.target.value))}/><input type="number" min="0" max={Math.max(0,Math.floor(audioFile.seconds)-1)} value={bgmOffset} onChange={e=>setBgmOffset(Math.max(0,Math.min(Math.max(0,Math.floor(audioFile.seconds)-1),Number(e.target.value)||0)))}/></label>:null}
-<div className="musicSwitchEditor"><h3>🎶 曲を途中で切り替える</h3><p className="note">追加した曲は指定位置から次の曲まで流れます。写真・動画の開始位置、または秒数で指定できます。</p><button onClick={()=>switchInput.current?.click()}>＋ 切り替えるBGMを追加</button>{orderedSwitches.map((m,i)=><div className="musicSwitchCard" key={m.id}><strong>曲{i+2}：{m.name}</strong><label>切り替え位置<select value={m.anchor} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,anchor:e.target.value as 'time'|'photo'}:x))}><option value="time">秒数で指定</option><option value="photo">写真・動画から指定</option></select></label>{m.anchor==='time'?<label>動画の何秒目？<input type="number" min="0" max={Math.ceil(total)} value={m.start} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,start:Math.max(0,Number(e.target.value)||0)}:x))}/></label>:<label>切り替える写真・動画<select value={m.photoId||photos[0]?.id||''} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,photoId:e.target.value}:x))}>{photos.map((p,j)=><option key={p.id} value={p.id}>{j+1}. {p.name}</option>)}</select></label>}<label>曲の再生開始（秒）<input type="number" min="0" max={m.seconds||3600} value={m.offset} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,offset:Math.max(0,Number(e.target.value)||0)}:x))}/></label><label>音量 {m.volume}%<input type="range" min="0" max="100" value={m.volume} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,volume:Number(e.target.value)}:x))}/></label><label>切り替えのフェード（秒）<input type="number" min="0" max="5" step=".5" value={m.fade} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,fade:Math.max(0,Math.min(5,Number(e.target.value)||0))}:x))}/></label><button onClick={()=>setMusicSwitches(v=>v.filter(x=>x.id!==m.id))}>この曲を削除</button></div>)}</div>
+<div className="musicSwitchEditor"><h3>🎶 曲を途中で切り替える</h3><p className="note">追加した曲は指定位置から次の曲まで流れます。写真・動画の開始位置、または秒数で指定できます。</p><button disabled={musicLoading||draftBusy} onClick={()=>switchInput.current?.click()}>＋ 切り替えるBGMを追加</button>{orderedSwitches.map((m,i)=><div className="musicSwitchCard" key={m.id}><strong>曲{i+2}：{m.name}</strong><label>切り替え位置<select value={m.anchor} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,anchor:e.target.value as 'time'|'photo'}:x))}><option value="time">秒数で指定</option><option value="photo">写真・動画から指定</option></select></label>{m.anchor==='time'?<label>動画の何秒目？<input type="number" min="0" max={Math.ceil(total)} value={m.start} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,start:Math.max(0,Number(e.target.value)||0)}:x))}/></label>:<label>切り替える写真・動画<select value={m.photoId||photos[0]?.id||''} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,photoId:e.target.value}:x))}>{photos.map((p,j)=><option key={p.id} value={p.id}>{j+1}. {p.name}</option>)}</select></label>}<label>曲の再生開始（秒）<input type="number" min="0" max={m.seconds||3600} value={m.offset} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,offset:Math.max(0,Number(e.target.value)||0)}:x))}/></label><label>音量 {m.volume}%<input type="range" min="0" max="100" value={m.volume} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,volume:Number(e.target.value)}:x))}/></label><label>切り替えのフェード（秒）<input type="number" min="0" max="5" step=".5" value={m.fade} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,fade:Math.max(0,Math.min(5,Number(e.target.value)||0))}:x))}/></label><button onClick={()=>setMusicSwitches(v=>v.filter(x=>x.id!==m.id))}>この曲を削除</button></div>)}</div>
 <label className="inlineOption"><input type="checkbox" checked={pauseBgmDuringVideo} onChange={e=>setPauseBgmDuringVideo(e.target.checked)}/> 動画の再生中はBGMを止める（写真に戻ると再開）</label>
 <label>BGM音量：{volume}%<input type="range" min="0" max="100" step="5" value={volume} onChange={e=>setVolume(Number(e.target.value))}/></label>
 {musicError?<p className="musicError" role="alert">{musicError}</p>:null}
@@ -1269,7 +1310,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {endingStyle==='message' ? <label>最後に表示するメッセージ<textarea rows={2} maxLength={70} value={ending} onChange={e=>setEnding(e.target.value)} placeholder="ありがとう、たくさんの思い出"/></label> : null}
 </section><div className="editPageActions"><button onClick={()=>setEditPage('main')}>← 本編</button><button className="primary" onClick={()=>setEditPage('finish')}>次へ：完成・保存 →</button></div></>:null}{editPage==='finish'?<><h3>ムービーの長さ</h3><div className="mode"><label><input type="radio" checked={mode==='photo'} onChange={()=>setMode('photo')}/> 写真の表示時間を基準</label><label><input type="radio" checked={mode==='music'} onChange={()=>setMode('music')}/> 音楽の長さを基準</label></div>{mode==='photo'?<label>新しく追加する写真の初期表示時間：{duration}秒<input type="range" min="2" max="15" value={duration} onChange={e=>setDuration(Number(e.target.value))}/><button className="small" onClick={()=>setPhotos(p=>p.map(x=>({...x,duration})))}>全写真に適用</button></label>:<label>音楽の使用時間（秒）<input type="number" min="15" max="3600" value={musicSeconds} onChange={e=>setMusicSeconds(Math.max(15,Number(e.target.value)||15))}/></label>}<div className="summary">完成予定時間：約 {Math.floor(total/60)}分{Math.round(total%60)}秒（オープニング・エンディングを含む）</div><label>タイトル<input value={title} onChange={e=>setTitle(e.target.value)}/></label><section className="exportBox"><h3>🎬 動画を書き出す（試験機能）</h3>
 <p className="note">動画の元音声を残すか選べます。BGMと同時に流れる場合は音量にご注意ください。作成には動画の長さと同じ程度の時間がかかります。</p>
-<button className="primary" disabled={exporting||!photos.length} onClick={makeMovie}>{exporting?'動画を作成中… '+exportProgress+'%':'動画を作成する'}</button>
+<button className="primary" disabled={exporting||musicLoading||!photos.length} onClick={makeMovie}>{exporting?'動画を作成中… '+exportProgress+'%':'動画を作成する'}</button>
 {exporting?<progress max="100" value={exportProgress} style={{width:'100%'}}/>:null}
 {exportError?<p className="musicError" role="alert">{exportError}</p>:null}
 {exportResult?<div><p>動画ができました（{exportResult.name}）</p><video src={exportResult.url} controls playsInline style={{width:'100%',maxHeight:320,background:'#211629'}}/><div className="actions">
@@ -1279,6 +1320,6 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  ? 'ダウンロードした動画は、ブラウザの「ダウンロード」から開けます。'
  : '共有メニューに「ビデオを保存」が表示される場合は、写真アプリにも保存できます。'}</p></div>:null}
 </section><div className="editPageActions"><button onClick={()=>setEditPage('ending')}>← エンディング</button></div></>:null}<button className="secondary" disabled={importing||draftBusy} onClick={()=>{leaveSharedProject();setImportNotice('');setStep('home')}}>ホームに戻る</button></section>:null}
-<input ref={switchInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden onChange={e=>{void addMusicSwitch(e.target.files);e.target.value=''}}/><input ref={musicInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden onChange={e=>{importMusic(e.target.files);e.target.value=''}}/>
+<input ref={switchInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden onChange={e=>{void importMusic(e.target.files,true);e.target.value=''}}/><input ref={musicInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden onChange={e=>{void importMusic(e.target.files);e.target.value=''}}/>
 {step!=='home'?<footer className="graduationEditorFooter"><img src={editorLandscape} width={551} height={1536} alt=""/><span className="graduationEditorVersion">おもいでシアター · 試作版 v0.0</span></footer>:null}</main>
 }
