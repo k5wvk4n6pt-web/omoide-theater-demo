@@ -230,6 +230,7 @@ function setPreviewClipVolume(volume:unknown,activate=false){
    gain.connect(context.destination);
    graph={context,gain};
    previewClipAudio.current=graph;
+   watchAudio(context);
   }catch{setClipVolumeError('このブラウザで動画の音量を調整できませんでした。');}
  }
  if(graph){
@@ -347,6 +348,8 @@ const [pauseBgmDuringVideo,setPauseBgmDuringVideo]=useState(true);
 const previewBgmPaused=useRef(false);
 const [previewVideoScene,setPreviewVideoScene]=useState<number|null>(null);
 const [previewVideoBlocked,setPreviewVideoBlocked]=useState(false);
+const [audioInterrupted,setAudioInterrupted]=useState(false);
+const interruptPreview=useRef(()=>{});
 const [musicError,setMusicError]=useState('');
 const [musicPlaying,setMusicPlaying]=useState(false);
 const [exporting,setExporting]=useState(false);
@@ -675,7 +678,48 @@ const activeSubtitle=activePhoto?.subtitles?.find(c=>displayedSubtitleTime>=c.st
 const shownSticker=activePhoto?.sticker??sticker;
 const symbols:Record<string,string>={bear:'🧸',rabbit:'🐰',camera:'📷',clapper:'🎬',bouquet:'💐',crown:'👑',graduation:'🎓',diploma:'📜',cake:'🎂',gift:'🎁',balloons:'🎈',rainbow:'🌈',star:'⭐',heart:'💗',music:'🎵',treble:'🎼',sparkles:'✨'};
 
+useEffect(()=>{
+ interruptPreview.current=()=>{
+  if(!playing&&!soundCtx.current)return;
+  if(playing){
+   previewVideo.current?.pause();
+   stopAdjustedClipAudio();
+   setPlaying(false);
+   setScrubbing(true);
+  }
+  stopMusic();
+  if(playing)setAudioInterrupted(true);
+  const graph=previewClipAudio.current;
+  if(graph){
+   previewClipAudio.current=null;
+   void graph.context.close().catch(()=>{});
+  }
+ };
+},[playing]);
+
+useEffect(()=>{
+ const leave=()=>interruptPreview.current();
+ const onVisibility=()=>{if(document.hidden)leave()};
+ document.addEventListener('visibilitychange',onVisibility);
+ window.addEventListener('pagehide',leave);
+ return ()=>{
+  document.removeEventListener('visibilitychange',onVisibility);
+  window.removeEventListener('pagehide',leave);
+ };
+},[]);
+
+function watchAudio(ctx:AudioContext){
+ let started=ctx.state==='running';
+ ctx.onstatechange=()=>{
+  if(ctx!==soundCtx.current&&ctx!==previewClipAudio.current?.context)return;
+  const state=String(ctx.state);
+  if(state==='running')started=true;
+  if(state==='interrupted'||(started&&state==='suspended'))interruptPreview.current();
+ };
+}
+
 function stopMusic(clearSwitches=true){
+ setAudioInterrupted(false);
  if(clearSwitches){switchTimers.current.forEach(window.clearTimeout);switchTimers.current=[];}
  if(bgmDelay.current!==null){window.clearTimeout(bgmDelay.current);bgmDelay.current=null}
  previewBgmRequest.current++;
@@ -701,6 +745,7 @@ function previewAudioContext(){
  master.gain.value=previewBgmPaused.current?0:volume/100;
  master.connect(ctx.destination);
  soundCtx.current=ctx;
+ watchAudio(ctx);
  bgmMaster.current=master;
  return {ctx,master};
 }
@@ -1104,7 +1149,7 @@ async function importMusic(files:FileList|null,asSwitch=false){
   setMusicLoading(false);
  }
 }
-useEffect(()=>{if(!playing)stopMusic()},[playing]);
+useEffect(()=>{if(!playing&&!audioInterrupted)stopMusic()},[playing]);
 const pauseBgmForScene=(phase==='photos'&&photos[playIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&playingVideo);
 useEffect(()=>{
  if(!playing){previewBgmPaused.current=false;return;}
@@ -1169,7 +1214,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </div>:null}
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
-<section className="sharedPreview"><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" onClick={startPreview}>{playing?'■ 停止':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
+<section className="sharedPreview"><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" onClick={startPreview}>{playing?'■ 停止':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
 {playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
   <div className="underlayClip">{endingUnderlay?<img src={endingUnderlay} alt="" style={{transform:'scale('+(lastMainPhoto?.zoom??1)+') translate('+(lastMainPhoto?.offsetX??0)+'%,'+(lastMainPhoto?.offsetY??0)+'%)'}}/>:null}</div>
 </div>:null}
@@ -1209,6 +1254,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  <button type="button" disabled={playing||scrubbing} onClick={previewTrim} aria-label="トリミングで選んだ範囲を視聴">▶ 視聴</button>
  {trimPreviewError?<p role="status">{trimPreviewError}</p>:null}
 </div>:null}
+{audioInterrupted?<p className="note" role="status">一時停止しました。「音声を再開」で映像とBGMが続きから再生されます。</p>:null}
 {clipVolumeError?<p className="note" role="status">{clipVolumeError}</p>:null}
 {photos.length>0?<div className="previewTimeline">
  <label>再生位置 <span>{positionLabel(Math.min(previewPosition,total))} / {positionLabel(total)}</span>
