@@ -329,6 +329,7 @@ function endDrag(e?:React.PointerEvent<HTMLElement>){
 const musicInput=useRef<HTMLInputElement>(null);
 const previewBgmSource=useRef<AudioBufferSourceNode|null>(null);
 const previewBgmRequest=useRef(0);
+const decodedSong=useRef<{key:string;buffer:Promise<AudioBuffer>}|null>(null);
 const soundCtx=useRef<AudioContext|null>(null);
 const bgmMaster=useRef<GainNode|null>(null);
 const synthOutput=useRef<GainNode|null>(null);
@@ -738,6 +739,7 @@ useEffect(()=>{
    setScrubbing(true);
   }
   stopMusic();
+  releaseMusicContext();
   if(playing)setAudioInterrupted(true);
   const graph=previewClipAudio.current;
   if(graph){
@@ -768,6 +770,14 @@ function watchAudio(ctx:AudioContext){
  };
 }
 
+function releaseMusicContext(){
+ const ctx=soundCtx.current;
+ soundCtx.current=null;
+ bgmMaster.current=null;
+ if(ctx&&ctx.state!=='closed')void ctx.close().catch(()=>{});
+}
+useEffect(()=>()=>{releaseMusicContext();decodedSong.current=null},[step]);
+
 function stopMusic(clearSwitches=true){
  setAudioInterrupted(false);
  if(clearSwitches){switchTimers.current.forEach(window.clearTimeout);switchTimers.current=[];}
@@ -782,14 +792,15 @@ function stopMusic(clearSwitches=true){
  activeSwitchGain.current=null;
  if(synthTimer.current!==null){window.clearInterval(synthTimer.current);synthTimer.current=null}
  synthOutput.current?.disconnect();synthOutput.current=null;
- if(clearSwitches&&soundCtx.current){
-  void soundCtx.current.close();soundCtx.current=null;bgmMaster.current=null;activeSwitchGain.current=null;
- }
-
+ if(clearSwitches)previewBgmPaused.current=false;
  setMusicPlaying(false);
 }
 function previewAudioContext(){
- if(soundCtx.current&&bgmMaster.current)return {ctx:soundCtx.current,master:bgmMaster.current};
+ const existing=soundCtx.current;
+ if(existing&&bgmMaster.current&&existing.state!=='closed'&&String(existing.state)!=='interrupted'){
+  return {ctx:existing,master:bgmMaster.current};
+ }
+ releaseMusicContext();
  const ctx=new AudioContext();
  const master=ctx.createGain();
  master.gain.value=previewBgmPaused.current?0:volume/100;
@@ -819,6 +830,7 @@ function cutEditor(song:Song,track?:MusicSwitch){
  };
  const listen=(cuts:Cut[],join?:number)=>{
   stopMusic();
+  syncPreviewBgm(false);
   setMusicError('');
   void playPreviewAudio(song.url,0,track,{cuts,join});
  };
@@ -828,8 +840,17 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,prev
  const request=++previewBgmRequest.current;
  try{
   const {ctx,master}=previewAudioContext();
+  const started=ctx.currentTime;
   if(ctx.state!=='running')await ctx.resume();
-  const buffer=await loadSong(ctx,url,preview?.cuts??(track?track.cuts:audioFile?.cuts));
+  if(request!==previewBgmRequest.current)return;
+  const cuts=preview?.cuts??(track?track.cuts:audioFile?.cuts);
+  const key=JSON.stringify([url,cuts]);
+  if(decodedSong.current?.key!==key){
+   const buffer=loadSong(ctx,url,cuts);
+   decodedSong.current={key,buffer};
+   void buffer.catch(()=>{if(decodedSong.current?.buffer===buffer)decodedSong.current=null});
+  }
+  const buffer=await decodedSong.current.buffer;
   if(request!==previewBgmRequest.current||soundCtx.current!==ctx)return;
   const source=ctx.createBufferSource();
   source.buffer=buffer;
@@ -847,15 +868,19 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,prev
    const from=Math.max(0,preview.join-3);
    const until=Math.min(buffer.duration,preview.join+3);
    source.start(0,from,until-from);
-  }else source.start(0,offset%buffer.duration);
+  }else{
+   const delay=preview?0:ctx.currentTime-started;
+   source.start(0,(offset+delay)%buffer.duration);
+  }
   previewBgmSource.current=source;
   setMusicPlaying(true);
  }catch(error){
-  if(request===previewBgmRequest.current)musicPlaybackError(error);
+  if(request===previewBgmRequest.current){decodedSong.current=null;musicPlaybackError(error)}
  }
 }
 function playMusic(elapsed=0){
  stopMusic(false);setMusicError('');
+ syncPreviewBgm(previewBgmPaused.current);
  if(bgm==='none')return;
  if(bgm==='file'&&!audioFile){setMusicError('先に音楽ファイルを選んでください');return}
  try{
@@ -964,7 +989,7 @@ function startPreview(){
  if(nextPhase!=='outro')setLastEndingFrame('');
  stopMusic();
  const pause=(nextPhase==='photos'&&photos[nextIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&clip?.kind==='video');
- previewBgmPaused.current=pause;
+ syncPreviewBgm(pause);
  if(bgm!=='none'||orderedSwitches.length){
   try{void previewAudioContext().ctx.resume().catch(musicPlaybackError)}catch(error){musicPlaybackError(error)}
  }
@@ -980,19 +1005,35 @@ function startPreview(){
  setPreviewPosition(position);
  setScrubbing(false);setPlayIndex(nextIndex);setPhase(nextPhase);setSceneOffset(offset);setPlaying(true);
  setSceneKey(key=>key+1);
+ scheduleMusic(position);
+}
+function scheduleMusic(position:number){
+ setMusicError('');
  const activeSwitch=[...orderedSwitches].reverse().find(m=>switchAt(m)<=position);
  function startSwitch(m:MusicSwitch,elapsed:number){
   stopMusic(false);
   void playPreviewAudio(m.url,m.offset+elapsed,m);
  }
  if(activeSwitch)startSwitch(activeSwitch,position-switchAt(activeSwitch));
- else if(position>=bgmStart){playMusic(position-bgmStart);syncPreviewBgm(pause)}
+ else if(position>=bgmStart)playMusic(position-bgmStart);
  else bgmDelay.current=window.setTimeout(()=>{bgmDelay.current=null;playMusic();syncPreviewBgm(previewBgmPaused.current)},(bgmStart-position)*1000);
  for(const m of orderedSwitches){
   const at=switchAt(m);
   if(at>position)switchTimers.current.push(window.setTimeout(()=>startSwitch(m,0),(at-position)*1000));
  }
 }
+// Rebuild pending track switches when editing changes the movie timeline.
+const musicTimeline=JSON.stringify([sceneStarts,outro,bgm,bgmStart,bgmOffset,audioFile?.url,audioFile?.cuts,
+ orderedSwitches.map(m=>[m.url,switchAt(m),m.offset,m.cuts])]);
+useEffect(()=>{
+ if(!playing)return;
+ const start=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIndex];
+ if(start===undefined)return;
+ stopMusic();
+ syncPreviewBgm(pauseBgmForScene);
+ scheduleMusic(start+sceneOffset);
+},[musicTimeline]);
+
 async function snapshotProject():Promise<StoredProject>{
  const getBlob=async (url:string)=>{
   const response=await fetch(url);
@@ -1250,7 +1291,7 @@ async function importMusic(files:FileList|null,asSwitch=false){
 useEffect(()=>{if(!playing&&!audioInterrupted)stopMusic()},[playing]);
 const pauseBgmForScene=(phase==='photos'&&photos[playIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&playingVideo);
 useEffect(()=>{
- if(!playing){previewBgmPaused.current=false;return;}
+ if(!playing){syncPreviewBgm(false);return;}
  syncPreviewBgm(pauseBgmForScene);
 },[playing,pauseBgmForScene]);
 
@@ -1484,7 +1525,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 <option value="bright">明るい音色（試作用オリジナル音）</option>
 <option value="file">自分の音楽ファイル</option>
 <option value="none">音楽なし</option></select></label>
-<div className="actions"><button disabled={musicLoading||draftBusy} onClick={()=>(audioFile?switchInput:musicInput).current?.click()}>{audioFile?'＋ 曲を追加':'＋ 音楽ファイルを選ぶ'}</button><button disabled={bgm==='none'||(bgm==='file'&&!audioFile)} onClick={()=>musicPlaying?stopMusic():playMusic()}>{musicPlaying?'■ BGM停止':'♪ BGMを試聴'}</button></div>
+<div className="actions"><button disabled={musicLoading||draftBusy} onClick={()=>(audioFile?switchInput:musicInput).current?.click()}>{audioFile?'＋ 曲を追加':'＋ 音楽ファイルを選ぶ'}</button><button disabled={playing||bgm==='none'||(bgm==='file'&&!audioFile)} onClick={()=>musicPlaying?stopMusic():playMusic()}>{musicPlaying?'■ BGM停止':'♪ BGMを試聴'}</button></div>
 {musicLoading?<p role="status">音楽を読み込み中…</p>:null}
 {audioFile?<div>
  <p className="note">1曲目：{audioFile.name}（{audioFile.seconds||'不明'}秒）</p>
