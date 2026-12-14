@@ -100,15 +100,16 @@ export async function decodeProject(blob: Blob): Promise<StoredProject> {
 function revision(response: Response) {
  const etag = response.headers.get('ETag');
  if (!etag) throw Error('共有先の保存状態を確認できませんでした。');
- return etag;
+ // The proxy weakens ETags on compressed JSON. The API expects the original R2 revision.
+ return etag.replace(/^W\/(?="[a-f0-9]{32}"$)/,'');
 }
 
-async function requestProject(token: string, options: RequestInit = {}) {
+async function requestProject(token: string, options: RequestInit = {}, query = '') {
  const headers = new Headers(options.headers);
  headers.set('Authorization', 'Bearer ' + token);
  let response: Response;
  try {
-  response = await fetch(endpoint, {...options, headers, cache: 'no-store', redirect: 'error'});
+  response = await fetch(endpoint + query, {...options, headers, cache: 'no-store', redirect: 'error'});
  } catch {
   throw Error('共有先に接続できませんでした。通信状態を確認して、もう一度お試しください。');
  }
@@ -120,10 +121,105 @@ async function requestProject(token: string, options: RequestInit = {}) {
  return response;
 }
 
-export async function loadSharedProject(token:string, signal?:AbortSignal, progress?:(bytes:number,total:number)=>void){
+type Progress = (bytes:number,total:number)=>void;
+type Block = [number,string];
+
+async function hash(bytes:ArrayBuffer){
+ const digest=await crypto.subtle.digest('SHA-256',bytes);
+ return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
+}
+
+async function localCopy(token:string){
+ try{
+  const cache=await caches.open('omoide-shared-v1');
+  const id=await hash(new TextEncoder().encode(token).buffer);
+  const key=new URL('./shared-cache/'+id,location.href).href;
+  return {cache,key};
+ }catch{return null}
+}
+
+async function remember(token:string,blob:Blob,etag:string){
+ try{
+  const local=await localCopy(token);
+  if(local)await local.cache.put(local.key,new Response(blob,{headers:{ETag:etag}}));
+ }catch{
+  // Storage may be full or unavailable in private browsing.
+ }
+}
+
+async function mergeChanges(token:string,project:StoredProject,index:Response,signal?:AbortSignal,progress?:Progress){
+ const etag=revision(index);
+ const {headerSize,blocks}:{headerSize:number;blocks:Block[]}=await index.json();
+ const assets=project.photos.map(photo=>photo.blob);
+ if(project.audio)assets.push(project.audio.blob);
+ for(const file of project.switchFiles??[])assets.push(file.blob);
+ const local=new Map<string,Blob>();
+ for(const asset of assets){
+  for(let pos=0;pos<asset.size;pos+=1024*1024){
+   signal?.throwIfAborted();
+   const part=asset.slice(pos,pos+1024*1024);
+   local.set(await hash(await part.arrayBuffer()),part);
+  }
+ }
+ // Always read fresh settings and combine adjacent missing ranges.
+ const pieces:(Blob|{offset:number;length:number})[]=[];
+ let offset=0,needed=0;
+ function addRange(length:number){
+  const last=pieces[pieces.length-1];
+  if(last&&!(last instanceof Blob))last.length+=length;
+  else pieces.push({offset,length});
+  needed+=length;
+ }
+ addRange(headerSize);
+ offset=headerSize;
+ for(const [size,digest] of blocks){
+  const existing=local.get(digest);
+  if(existing?.size===size)pieces.push(existing);
+  else addRange(size);
+  offset+=size;
+ }
+ if(offset>limit)throw Error('共有作品の容量が上限を超えています。');
+ const parts:Blob[]=[];
+ let bytes=0;
+ progress?.(0,needed);
+ for(const piece of pieces){
+  if(piece instanceof Blob){parts.push(piece);continue}
+  const query='?offset='+piece.offset+'&length='+piece.length;
+  const response=await requestProject(token,{signal,headers:{'If-Match':etag}},query);
+  const blob=await response.blob();
+  if(revision(response)!==etag||blob.size!==piece.length)throw Error('共有作品をもう一度読み込んでください。');
+  parts.push(blob);
+  bytes+=blob.size;
+  progress?.(bytes,needed);
+ }
+ return {blob:new Blob(parts),etag};
+}
+
+export async function loadSharedProject(token:string,signal?:AbortSignal,progress?:Progress){
+ const local=await localCopy(token);
+ const cached=await local?.cache.match(local.key).catch(()=>undefined);
+ const previous=cached?.headers.get('ETag');
+ let project:StoredProject|undefined;
+ if(cached&&previous){
+  try{project=await decodeProject(await cached.blob())}catch{await local?.cache.delete(local.key).catch(()=>{})}
+ }
+ let result;
+ if(project&&previous){
+  const index=await requestProject(token,{signal,headers:{'If-None-Match':previous}},'?index=1');
+  if(index.status===204&&revision(index)===previous)return {project,etag:previous};
+  if(index.headers.get('Content-Type')?.includes('application/json')){
+   result=await mergeChanges(token,project,index,signal,progress);
+  }else result={blob:await index.blob(),etag:revision(index)};
+ }else result=await downloadProject(token,signal,progress);
+ const decoded=await decodeProject(result.blob);
+ await remember(token,result.blob,result.etag);
+ return {project:decoded,etag:result.etag};
+}
+
+async function downloadProject(token:string,signal?:AbortSignal,progress?:Progress){
  const response=await requestProject(token,{signal});
  const etag=revision(response);
- if(!progress||!response.body)return {etag,project:await decodeProject(await response.blob())};
+ if(!progress||!response.body)return {etag,blob:await response.blob()};
  const reader=response.body.getReader();
  const total=Number(response.headers.get('Content-Length'))||0;
  const parts:BlobPart[]=[];
@@ -142,7 +238,7 @@ export async function loadSharedProject(token:string, signal?:AbortSignal, progr
   await reader.cancel().catch(()=>{});
   throw Error('共有作品の読み込みが中断されました。もう一度お試しください。');
  }
- return {etag,project:await decodeProject(new Blob(parts))};
+ return {etag,blob:new Blob(parts)};
 }
 
 export async function saveSharedProject(token: string, etag: string | null, project: StoredProject) {
@@ -150,5 +246,7 @@ export async function saveSharedProject(token: string, etag: string | null, proj
  const headers = new Headers({'Content-Type': 'application/octet-stream'});
  if (etag) headers.set('If-Match', etag);
  else headers.set('If-None-Match', '*');
- return revision(await requestProject(token, {method: 'PUT', headers, body}));
+ const saved=revision(await requestProject(token, {method: 'PUT', headers, body}));
+ await remember(token,body,saved);
+ return saved;
 }
