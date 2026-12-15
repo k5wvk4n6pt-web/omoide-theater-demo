@@ -8,6 +8,7 @@
 .scenePhoto.animate.fade{animation:photoFade var(--scene-duration) ease-in-out both}
 .scenePhoto.animate.slide img{animation:photoSlide var(--scene-duration) ease-in-out both}
 @keyframes photoZoom{from{scale:1}to{scale:1.13}}
+@keyframes rhythmFade{from{opacity:0}to{opacity:1}}
 @keyframes photoFade{0%{opacity:0}15%{opacity:1}88%{opacity:1}100%{opacity:0}}
 @keyframes photoSlide{from{translate:5% 0;scale:1.06}to{translate:-5% 0;scale:1.06}}
 .curtainOverlay{position:absolute;inset:0;z-index:3;overflow:hidden;pointer-events:none}

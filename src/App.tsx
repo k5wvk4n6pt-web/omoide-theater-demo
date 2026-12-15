@@ -1,4 +1,4 @@
-import {alignPhotos,analyzeSong} from './rhythm';
+import {alignPhotos,analyzeSong,rhythmFadeSeconds} from './rhythm';
 import {MusicCuts} from './MusicCuts';
 import {loadSong,readCuts,remaining,type Song,type Cut} from './musicCuts';
 import {endingTransitions,readEndingTransition} from './endingTransition';
@@ -426,7 +426,8 @@ const {intro,computed}=useMemo(()=>{
   period:bgm==='gentle'?1.3:bgm==='bright'?0.85:undefined};
  const includeFirst=bgm!=='none'&&bgmStart<(tracks[0]?.start??Infinity);
  const [intro,...computed]=alignPhotos(
-  [baseIntro,...baseDurations],[0,...starts],includeFirst?[first,...tracks]:tracks,fixed
+  [baseIntro,...baseDurations],[0,...starts],includeFirst?[first,...tracks]:tracks,fixed,
+  photos.map((photo,index)=>photo.effect==='fade'||(photo.effect==='random'&&index%4===0)?rhythmFadeSeconds/2:0)
  );
  return {intro,computed};
 },[syncRhythm,analyzing,analysis,baseDurations,baseIntro,openingClip?.kind,photos,videoLeads,musicSwitches,bgm,bgmStart,bgmOffset,audioFile]);
@@ -450,14 +451,37 @@ const positionLabel=(seconds:number)=>{
  return Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
 };
 const switchAt=(m:MusicSwitch)=>m.anchor==='photo'&&m.photoId?sceneStarts[Math.max(0,photos.findIndex(p=>p.id===m.photoId))]:m.start;
+const previewEpoch=useRef(0);
+const lastVideoKey=useRef<number|null>(null);
 const orderedSwitches=[...musicSwitches].sort((a,b)=>switchAt(a)-switchAt(b));
+// Rebuild pending track switches when editing changes the movie timeline.
+const musicTimeline=JSON.stringify([sceneStarts,outro,bgm,bgmStart,bgmOffset,audioFile?.url,audioFile?.cuts,
+ orderedSwitches.map(m=>[m.url,switchAt(m),m.offset,m.cuts])]);
+useEffect(()=>{
+ if(!playing)return;
+ const start=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIndex];
+ if(start===undefined)return;
+ stopMusic();
+ syncPreviewBgm(pauseBgmForScene);
+ scheduleMusic(start+sceneOffset);
+},[musicTimeline]);
+
 useEffect(()=>{
 if(!playing||photos.length===0)return;
 if(playingVideo&&previewVideoScene!==sceneKey)return;
 const seconds=phase==='intro'?intro:phase==='outro'?outro:sceneDurations[playIndex];
 const offset=phase==='photos'?Math.max(sceneOffset,videoLeads[playIndex]??0):phase==='outro'?Math.max(sceneOffset,endingLead):sceneOffset;
 const sceneStart=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIndex];
-const startedAt=performance.now();
+// Keep every photo on the same clock as the music, including after a seek.
+const plannedStart=previewEpoch.current+(sceneStart+offset)*1000;
+if(playingVideo&&performance.now()-plannedStart>50&&lastVideoKey.current!==sceneKey){
+ // Preserve the full clip if the browser needed extra time to start it.
+ stopMusic();
+ syncPreviewBgm(pauseBgmForScene);
+ scheduleMusic(sceneStart+offset);
+}
+if(playingVideo)lastVideoKey.current=sceneKey;
+const startedAt=previewEpoch.current+(sceneStart+offset)*1000;
 setPreviewPosition(sceneStart+offset);
 const progress=window.setInterval(()=>setPreviewPosition(Math.min(sceneStart+seconds,sceneStart+offset+(performance.now()-startedAt)/1000)),100);
 const timer=window.setTimeout(()=>{
@@ -476,9 +500,9 @@ const timer=window.setTimeout(()=>{
  }
  else{setPlaying(false);setPhase('intro');setPlayIndex(0);setPreviewPosition(0)}
  setSceneKey(k=>k+1);
-},Math.max(0,seconds-offset)*1000);
+},Math.max(0,startedAt+(seconds-offset)*1000-performance.now()));
 return()=>{window.clearTimeout(timer);window.clearInterval(progress)};
-},[playing,phase,playIndex,photos,sceneDurations,videoLeads,previewVideoScene,sceneKey,sceneOffset,sceneStarts,outroStart,intro,outro,playingVideo,endingLead,endingTransition]);
+},[playing,phase,playIndex,photos,sceneDurations,videoLeads,previewVideoScene,sceneKey,sceneOffset,sceneStarts,outroStart,intro,outro,playingVideo,endingLead,endingTransition,musicTimeline]);
 function readVideoDuration(url:string){
  return new Promise<number>(resolve=>{
   const video=document.createElement('video');
@@ -1008,6 +1032,7 @@ function startPreview(){
  scheduleMusic(position);
 }
 function scheduleMusic(position:number){
+ previewEpoch.current=performance.now()-position*1000;
  setMusicError('');
  const activeSwitch=[...orderedSwitches].reverse().find(m=>switchAt(m)<=position);
  function startSwitch(m:MusicSwitch,elapsed:number){
@@ -1022,18 +1047,6 @@ function scheduleMusic(position:number){
   if(at>position)switchTimers.current.push(window.setTimeout(()=>startSwitch(m,0),(at-position)*1000));
  }
 }
-// Rebuild pending track switches when editing changes the movie timeline.
-const musicTimeline=JSON.stringify([sceneStarts,outro,bgm,bgmStart,bgmOffset,audioFile?.url,audioFile?.cuts,
- orderedSwitches.map(m=>[m.url,switchAt(m),m.offset,m.cuts])]);
-useEffect(()=>{
- if(!playing)return;
- const start=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIndex];
- if(start===undefined)return;
- stopMusic();
- syncPreviewBgm(pauseBgmForScene);
- scheduleMusic(start+sceneOffset);
-},[musicTimeline]);
-
 async function snapshotProject():Promise<StoredProject>{
  const getBlob=async (url:string)=>{
   const response=await fetch(url);
@@ -1214,7 +1227,7 @@ async function makeMovie(){
  setPlaying(false);stopMusic();setExportError('');setExportProgress(0);setExporting(true);
  try{
   const {exportMovie}=await import('./exportMovie');
-  const {blob,extension}=await exportMovie({photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingDuration:intro,openingMedia:openingClip?{...openingClip,duration:intro}:null,endingMedia:endingClip,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,musicCuts:audioFile?.cuts,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,onProgress:setExportProgress});
+  const {blob,extension}=await exportMovie({rhythmFade:syncRhythm?rhythmFadeSeconds:undefined,photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingDuration:intro,openingMedia:openingClip?{...openingClip,duration:intro}:null,endingMedia:endingClip,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,musicCuts:audioFile?.cuts,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,onProgress:setExportProgress});
   if(exportUrl.current)URL.revokeObjectURL(exportUrl.current);
   const url=URL.createObjectURL(blob);exportUrl.current=url;
   setExportResult({url,name:'omoide-theater.'+extension,blob});
@@ -1385,7 +1398,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 <div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):playing&&phase==='outro'?'animate '+endingTransition:'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
 <video ref={previewVideo} playsInline onPointerDown={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={stopAdjustedClipAudio} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
 </div>
-{titleCardStill||visibleCard?null:activePhoto?(activePhoto.kind==='video'?null:<div key={sceneKey+'-'+activePhoto.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={activePhoto.url} alt="選択中の写真" style={{transform:'scale('+(activePhoto.zoom??1)+') translate('+(activePhoto.offsetX??0)+'%,'+(activePhoto.offsetY??0)+'%)'}} /></div>):<span>上のボタンから写真や動画を追加できます</span>}
+{titleCardStill||visibleCard?null:activePhoto?(activePhoto.kind==='video'?null:<div key={sceneKey+'-'+activePhoto.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{...(playing&&syncRhythm&&transitionEffect==='fade'?{animation:'rhythmFade '+rhythmFadeSeconds+'s linear both',animationDelay:-sceneOffset+'s'}:{}),'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={activePhoto.url} alt="選択中の写真" style={{transform:'scale('+(activePhoto.zoom??1)+') translate('+(activePhoto.offsetX??0)+'%,'+(activePhoto.offsetY??0)+'%)'}} /></div>):<span>上のボタンから写真や動画を追加できます</span>}
 {visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
 {(showOpening&&(opening==='none'||opening==='upload'&&!openingMedia)||showEnding&&(endingStyle==='none'||endingStyle==='upload'&&!endingMedia))?
  <span>{(showOpening?opening:endingStyle)==='none'?'なし':'画像または動画を選んでください'}</span>:null}

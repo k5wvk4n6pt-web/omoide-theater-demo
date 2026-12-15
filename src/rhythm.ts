@@ -1,5 +1,7 @@
 import {loadSong,type Song} from './musicCuts';
 
+export const rhythmFadeSeconds=0.36;
+
 type Accent={time:number;strength:number};
 type Rhythm={length:number;accents:Accent[]};
 type Track={start:number;offset:number;rhythm?:Rhythm;period?:number};
@@ -30,11 +32,32 @@ export async function analyzeSong(song:Song):Promise<Rhythm>{
   const mean=nearby.reduce((sum,n)=>sum+n,0)/nearby.length;
   if(attacks[i]>mean*2)accents.push({time:i*hop/buffer.sampleRate,strength:attacks[i]});
  }
+ // Prefer repeated beats over isolated syllables or a single loud hit.
+ const peaks=new Float32Array(attacks.length);
+ for(const accent of accents){
+  const frame=Math.round(accent.time*buffer.sampleRate/hop);
+  for(let delta=-3;delta<=3;delta++){
+   const i=frame+delta;
+   if(i>=0&&i<peaks.length)peaks[i]=Math.min(1,accent.strength)*(1-Math.abs(delta)/5);
+  }
+ }
+ for(const accent of accents){
+  const frame=Math.round(accent.time*buffer.sampleRate/hop);
+  let support=0;
+  for(let period=32;period<=85;period++){
+   let hits=0;
+   for(let beat=1;beat<=4;beat++){
+    hits+=(peaks[frame-period*beat]??0)+(peaks[frame+period*beat]??0);
+   }
+   support=Math.max(support,hits);
+  }
+  accent.strength=Math.sqrt(accent.strength)*(1+support*support/8);
+ }
  return {length:buffer.duration,accents};
 }
 
 function nearestAccent(time:number,tracks:Track[],windowSize:number){
- let best=time,score=0;
+ let best:number|undefined,score=0;
  function consider(at:number,strength:number){
   const distance=Math.abs(at-time);
   const weight=strength/(1+distance*4);
@@ -61,12 +84,15 @@ function nearestAccent(time:number,tracks:Track[],windowSize:number){
  return best;
 }
 
-export function alignPhotos(durations:number[],starts:number[],tracks:Track[],fixed:Set<number>){
+export function alignPhotos(durations:number[],starts:number[],tracks:Track[],fixed:Set<number>,midpoints:number[]){
  const result=[...durations];
  for(let i=1;i<durations.length;i++){
   if(fixed.has(i))continue;
   const radius=Math.min(0.55,durations[i-1]*0.2,durations[i]*0.2);
-  const target=nearestAccent(starts[i],tracks,radius);
+  const midpoint=midpoints[i-1];
+  const beat=nearestAccent(starts[i]+midpoint,tracks,radius);
+  if(beat===undefined)continue;
+  const target=beat-midpoint;
   const shift=Math.round((target-starts[i])*1000)/1000;
   result[i-1]+=shift;
   result[i]-=shift;
