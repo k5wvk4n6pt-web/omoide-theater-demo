@@ -47,6 +47,7 @@ export async function analyzeSong(song:Song):Promise<Rhythm>{
  }
  // Score repeated onsets over eight beats. Refine the winning lag below
  // the 10 ms analysis resolution to avoid cumulative drift on long songs.
+ const scores=new Map<number,number>();
  let best=0,lag=0;
  for(let step=30;step<=100;step+=0.25){
   let score=0;
@@ -54,10 +55,16 @@ export async function analyzeSong(song:Song):Promise<Rhythm>{
    const frame=Math.round(accent.time*buffer.sampleRate/hop);
    for(let n=1;n<=8;n++)score+=(peaks[frame+Math.round(n*step)]??0)*Math.sqrt(accent.strength)/n;
   }
-  // Prefer the faster pulse when every other onset scores almost as well.
+  scores.set(step,score);
   if(score>best*1.08){best=score;lag=step}
  }
  if(!lag||accents.length<3)throw new Error('拍を検出できませんでした');
+ // Fast subdivisions can outscore the main pulse. Prefer a slower
+ // pulse only if it also has strong support across the recording.
+ const doubleLag=lag*2;
+ if(lag*hop/buffer.sampleRate<0.36&&(scores.get(doubleLag)??0)>=best*0.75){
+  lag=doubleLag;
+ }
  const rough=lag*hop/buffer.sampleRate;
  let period=rough,downbeat=0,confidence=-1;
  // Project onsets onto candidate beat grids. Their circular mean gives
