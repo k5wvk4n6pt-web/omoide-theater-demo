@@ -1,6 +1,9 @@
 import {loadSong,type Song} from './musicCuts';
 
-export type BeatCount=1|4;
+export type BeatCount=1|4|8|16;
+export function readBeatCount(value:unknown):BeatCount{
+ return value===1||value===4||value===16?value:8;
+}
 export const fadeLength=(beats:BeatCount)=>beats===1?0.16:0.36;
 
 type Accent={time:number;strength:number};
@@ -99,12 +102,13 @@ export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],t
  function boundary(track:Track,time:number,nearest:boolean){
   if(!track.rhythm)return;
   const {period,downbeat,length}=track.rhythm;
-  const spacing=period*beats;
+  // Start on a bar line, then allow two or four full bars per photo.
+  const spacing=period*Math.min(beats,4);
   const origin=track.start-track.offset;
   const loop=length===Infinity?0:Math.floor((time-origin)/length)*length;
   const first=origin+loop+downbeat;
   const count=(time-first)/spacing;
-  const index=nearest?Math.round(count):Math.floor(count+0.00001)+1;
+  const index=nearest?Math.round(count):Math.round(count)+Math.max(1,beats/4);
   return first+index*spacing;
  }
  let intro=opening;
@@ -127,9 +131,10 @@ export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],t
    const beat=track&&boundary(track,time+scene.midpoint,false);
    const switchTime=timed[next]?.start??Infinity;
    if(beat!==undefined&&track?.rhythm){
-    const end=Math.min(beat-nextMidpoint,switchTime);
+    const minimum=Math.max(0.14,track.rhythm.period*beats*0.5);
+    // Avoid flashing a photo briefly just before a timed music change.
+    const end=switchTime-time>=minimum?Math.min(beat-nextMidpoint,switchTime):beat-nextMidpoint;
     duration=end-time;
-    // A clip or a song change can end just before the next beat.
     if(duration<0.14)duration+=track.rhythm.period*beats;
    }else if(switchTime-time>=0.14)duration=Math.min(duration,switchTime-time);
   }
