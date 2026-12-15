@@ -1654,7 +1654,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 <button className="primary" disabled={exporting||musicLoading||analyzing||!photos.length} onClick={makeMovie}>{exporting?'動画を作成中… '+exportProgress+'%':'動画を作成する'}</button>
 {exporting?<progress max="100" value={exportProgress} style={{width:'100%'}}/>:null}
 {exportError?<p className="musicError" role="alert">{exportError}</p>:null}
-{exportResult?<div><p>動画ができました（{exportResult.name}）</p><video src={exportResult.url} controls playsInline style={{width:'100%',maxHeight:320,background:'#211629'}}/><div className="actions">
+{exportResult&&!exporting&&!exportError?<div><p>動画ができました（{exportResult.name}）</p><video src={exportResult.url} controls playsInline style={{width:'100%',maxHeight:320,background:'#211629'}}/><div className="actions">
 <a className="downloadLink" href={exportResult.url} download={exportResult.name}>動画をダウンロード（{exportResult.name.split('.').pop()?.toUpperCase()}）</a>
 <button onClick={shareMovie}>共有・保存する</button>
 </div><p className="note">{/Android/i.test(navigator.userAgent)
