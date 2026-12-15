@@ -4,25 +4,22 @@ import {loadSong,type Cut} from './musicCuts';
 type Player=Pick<HTMLAudioElement,'play'|'pause'>;
 
 async function musicPlayer(ctx:AudioContext,gain:GainNode,url:string,offset:number,cuts?:Cut[]):Promise<Player>{
- if(cuts?.length){
-  const buffer=await loadSong(ctx,url,cuts);
-  const source=ctx.createBufferSource();
-  source.buffer=buffer;
-  source.loop=true;
-  source.connect(gain);
-  let playing=false;
-  return {
-   async play(){source.start(0,offset%buffer.duration);playing=true},
-   pause(){if(playing)source.stop();playing=false}
-  };
- }
- const audio=new Audio(url);
- audio.loop=true;
- const seek=()=>{audio.currentTime=Math.min(offset,Math.max(0,audio.duration-.1))};
- if(audio.readyState>=1)seek();
- else audio.addEventListener('loadedmetadata',seek,{once:true});
- ctx.createMediaElementSource(audio).connect(gain);
- return audio;
+ // Render directly to the recording stream. A looping HTML audio element
+ // can register the entire song with the phone's lock-screen player.
+ const buffer=await loadSong(ctx,url,cuts);
+ const source=ctx.createBufferSource();
+ source.buffer=buffer;
+ source.loop=true;
+ source.connect(gain);
+ let playing=false;
+ return {
+  async play(){source.start(0,offset%buffer.duration);playing=true},
+  pause(){
+   if(playing)source.stop();
+   source.disconnect();
+   playing=false;
+  }
+ };
 }
 import type {EndingTransition} from './endingTransition';
 import {PAGE_TURN_SECONDS,pageTurnVideoLead} from './pageTurn';

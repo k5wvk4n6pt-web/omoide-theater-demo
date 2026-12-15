@@ -105,6 +105,15 @@ function VoiceTrimEditor({clip,disabled,onChange}:{clip:VoiceMixClip;disabled:bo
   {notice?<p role="status">{notice}</p>:null}
  </div>;
 }
+function clearNowPlaying(){
+ if(!('mediaSession' in navigator))return;
+ try{
+  navigator.mediaSession.playbackState='none';
+  navigator.mediaSession.metadata=null;
+  navigator.mediaSession.setPositionState?.();
+ }catch{ /* Some browsers only implement part of Media Session. */ }
+}
+
 function VideoThumbnail({url,name}:{url:string;name:string}){
  const [poster,setPoster]=useState<string|null>(null);
  const videoRef=useRef<HTMLVideoElement>(null);
@@ -117,18 +126,17 @@ function VideoThumbnail({url,name}:{url:string;name:string}){
    canvas.width=Math.max(1,Math.round(v.videoWidth*ratio));canvas.height=Math.max(1,Math.round(v.videoHeight*ratio));
    const ctx=canvas.getContext('2d');if(!ctx)return;
    ctx.drawImage(v,0,0,canvas.width,canvas.height);
-   const image=ctx.getImageData(0,0,Math.min(8,canvas.width),Math.min(8,canvas.height)).data;
-   if(!image.some((value,i)=>i%4!==3&&value>18))return;
    setPoster(canvas.toDataURL('image/jpeg',.8));
-   v.pause();
-  }catch{ /* The visible video remains the fallback on iOS. */ }
- }
- function beginPreview(v:HTMLVideoElement){
-  if(poster)return;
-  void v.play().catch(()=>{ /* iOS may require a tap; the loaded video frame remains visible. */ });
+  }catch{ /* Keep the paused frame if a poster cannot be captured. */ }
  }
  return <div className="videoThumb">
-  {poster?<img src={poster} alt={name+'のサムネイル'}/>:<video ref={videoRef} src={url} muted playsInline autoPlay loop preload="auto" onLoadedData={e=>beginPreview(e.currentTarget)} onTimeUpdate={e=>{if(e.currentTarget.currentTime>.12)capture()}} onPlaying={e=>{if(e.currentTarget.currentTime>.12)capture()}} aria-label={name+'の動画プレビュー'}/>}
+  {poster?<img src={poster} alt={name+'のサムネイル'}/>:<video ref={videoRef} src={url} muted playsInline preload="auto"
+   onLoadedMetadata={event=>{
+    const video=event.currentTarget;
+    if(video.duration>0)video.currentTime=Math.min(.3,video.duration/2);
+   }}
+   onLoadedData={event=>{if(!event.currentTarget.seeking)capture()}}
+   onSeeked={capture} aria-label={name+'の動画プレビュー'}/>}
   <span className="videoThumbPlay" aria-hidden="true">▶</span>
  </div>
 }
@@ -198,7 +206,13 @@ const [subtitleTime,setSubtitleTime]=useState(0);
 const previewVideo=useRef<HTMLVideoElement|null>(null);
 const previewClipAudio=useRef<{context:AudioContext;gain:GainNode;clip?:{url:string;buffer?:AudioBuffer};source?:AudioBufferSourceNode}|null>(null);
 const [clipVolumeError,setClipVolumeError]=useState('');
-useEffect(()=>()=>{const graph=previewClipAudio.current;previewClipAudio.current=null;if(graph)void graph.context.close().catch(()=>{})},[step]);
+function releaseClipContext(){
+ stopAdjustedClipAudio();
+ const graph=previewClipAudio.current;
+ previewClipAudio.current=null;
+ if(graph)void graph.context.close().catch(()=>{});
+}
+useEffect(()=>()=>releaseClipContext(),[step]);
 
 function stopAdjustedClipAudio(){
  const graph=previewClipAudio.current;
@@ -468,7 +482,7 @@ useEffect(()=>{
  if(!playing)return;
  const start=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIndex];
  if(start===undefined)return;
- stopMusic();
+ stopMusic('reschedule');
  syncPreviewBgm(pauseBgmForScene);
  scheduleMusic(start+sceneOffset);
 },[musicTimeline]);
@@ -483,7 +497,7 @@ const sceneStart=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIn
 const plannedStart=previewEpoch.current+(sceneStart+offset)*1000;
 if(playingVideo&&performance.now()-plannedStart>50&&lastVideoKey.current!==sceneKey){
  // Preserve the full clip if the browser needed extra time to start it.
- stopMusic();
+ stopMusic('reschedule');
  syncPreviewBgm(pauseBgmForScene);
  scheduleMusic(sceneStart+offset);
 }
@@ -791,21 +805,14 @@ const symbols:Record<string,string>={bear:'🧸',rabbit:'🐰',camera:'📷',cla
 
 useEffect(()=>{
  interruptPreview.current=()=>{
-  if(!playing&&!soundCtx.current)return;
+  document.querySelectorAll<HTMLMediaElement>('video,audio').forEach(media=>media.pause());
   if(playing){
-   previewVideo.current?.pause();
-   stopAdjustedClipAudio();
    setPlaying(false);
    setScrubbing(true);
   }
   stopMusic();
-  releaseMusicContext();
+  releaseClipContext();
   if(playing)setAudioInterrupted(true);
-  const graph=previewClipAudio.current;
-  if(graph){
-   previewClipAudio.current=null;
-   void graph.context.close().catch(()=>{});
-  }
  };
 },[playing]);
 
@@ -836,9 +843,10 @@ function releaseMusicContext(){
  bgmMaster.current=null;
  if(ctx&&ctx.state!=='closed')void ctx.close().catch(()=>{});
 }
-useEffect(()=>()=>{releaseMusicContext();decodedSong.current=null},[step]);
+useEffect(()=>()=>{stopMusic();decodedSong.current=null},[step]);
 
-function stopMusic(clearSwitches=true){
+function stopMusic(reason:'stop'|'reschedule'|'switch'='stop'){
+ const clearSwitches=reason!=='switch';
  setAudioInterrupted(false);
  if(clearSwitches){switchTimers.current.forEach(window.clearTimeout);switchTimers.current=[];}
  if(bgmDelay.current!==null){window.clearTimeout(bgmDelay.current);bgmDelay.current=null}
@@ -854,6 +862,10 @@ function stopMusic(clearSwitches=true){
  synthOutput.current?.disconnect();synthOutput.current=null;
  if(clearSwitches)previewBgmPaused.current=false;
  setMusicPlaying(false);
+ if(reason==='stop'){
+  releaseMusicContext();
+  clearNowPlaying();
+ }
 }
 function previewAudioContext(){
  const existing=soundCtx.current;
@@ -935,11 +947,11 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,prev
   previewBgmSource.current=source;
   setMusicPlaying(true);
  }catch(error){
-  if(request===previewBgmRequest.current){decodedSong.current=null;musicPlaybackError(error)}
+  if(request===previewBgmRequest.current){decodedSong.current=null;stopMusic();musicPlaybackError(error)}
  }
 }
 function playMusic(elapsed=0){
- stopMusic(false);setMusicError('');
+ stopMusic('switch');setMusicError('');
  syncPreviewBgm(previewBgmPaused.current);
  if(bgm==='none')return;
  if(bgm==='file'&&!audioFile){setMusicError('先に音楽ファイルを選んでください');return}
@@ -1072,7 +1084,7 @@ function scheduleMusic(position:number){
  setMusicError('');
  const activeSwitch=[...orderedSwitches].reverse().find(m=>switchAt(m)<=position);
  function startSwitch(m:MusicSwitch,elapsed:number){
-  stopMusic(false);
+  stopMusic('switch');
   void playPreviewAudio(m.url,m.offset+elapsed,m);
  }
  if(activeSwitch)startSwitch(activeSwitch,position-switchAt(activeSwitch));
@@ -1313,6 +1325,7 @@ async function importMusic(files:FileList|null,asSwitch=false){
     if(ok)resolve(Number.isFinite(probe.duration)?Math.floor(probe.duration*10)/10:0);
     else reject(Error('音楽ファイルを読み取れませんでした'));
     probe.removeAttribute('src');
+    probe.load();
    }
    probe.preload='metadata';
    probe.onloadedmetadata=()=>finish(true);
@@ -1338,7 +1351,12 @@ async function importMusic(files:FileList|null,asSwitch=false){
   setMusicLoading(false);
  }
 }
-useEffect(()=>{if(!playing&&!audioInterrupted)stopMusic()},[playing]);
+useEffect(()=>{
+ if(playing)return;
+ previewVideo.current?.pause();
+ releaseClipContext();
+ if(!audioInterrupted)stopMusic();
+},[playing]);
 const pauseBgmForScene=(phase==='photos'&&photos[playIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&playingVideo);
 useEffect(()=>{
  if(!playing){syncPreviewBgm(false);return;}
@@ -1434,7 +1452,14 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&previousPhoto.kind==='video'&&previousImage?
  <div key={'under-'+sceneKey} className="transitionUnderlay">{outgoingImage(previousImage,previousPhoto)}</div>:null}
 <div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):playing&&phase==='outro'?'animate '+endingTransition:'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
-<video ref={previewVideo} playsInline onPointerDown={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={stopAdjustedClipAudio} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
+<video ref={previewVideo} playsInline onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={event=>{
+ if(!event.currentTarget.paused)return;
+ stopAdjustedClipAudio();
+ if(!playing){
+  releaseClipContext();
+  if(!musicPlaying)clearNowPlaying();
+ }
+}} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
 </div>
 {previewLayers.map(({photo,role})=>{
  if(role==='previous')return outgoingImage(photo.url,photo,photo.id);
