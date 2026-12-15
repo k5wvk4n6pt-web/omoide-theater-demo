@@ -1,3 +1,4 @@
+import {videoBgmLevel,defaultVideoFade,type VideoFade} from './videoBgm';
 import {sceneFadeSeconds} from './rhythm';
 import {loadSong,type Cut} from './musicCuts';
 
@@ -28,7 +29,7 @@ import type {Nameplate} from './nameplate';
 import {prepareClip,type ClipFrame} from './exportClip';
 
 export type ExportPhoto={pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
-export type ExportOptions={rhythmFade?:number;photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingDuration?:number;openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;musicCuts?:Cut[];voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{cuts?:Cut[];id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;onProgress:(p:number)=>void};
+export type ExportOptions={rhythmFade?:number;photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingDuration?:number;openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;musicCuts?:Cut[];voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{cuts?:Cut[];id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;videoFade?:VideoFade;onProgress:(p:number)=>void};
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function loadImage(url:string){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('写真を読み込めませんでした'));img.src=url})}
 function drawPageMedia(ctx: CanvasRenderingContext2D, media: HTMLImageElement | ClipFrame | ImageBitmap, w: number, h: number, photo: ExportPhoto, animationScale = 1, animationShift = 0) {
@@ -92,6 +93,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
  o={...o,photos:[...openingMedia,...o.photos,...endingMedia],durations:[...openingMedia.map(media=>media.duration),...o.durations,...endingMedia.map(media=>media.duration)]};
  const videoLeads=o.photos.map((photo,index)=>pageTurnVideoLead(photo,index>0||intro>0));
  const sceneDurations=o.durations.map((duration,index)=>duration+videoLeads[index]);
+ const levelAt=videoBgmLevel(o.photos,sceneDurations,!!o.pauseBgmDuringVideo,o.videoFade??defaultVideoFade);
  const canvas=document.createElement('canvas');const wide=o.aspect==='wide';canvas.width=wide?960:540;canvas.height=wide?540:o.aspect==='square'?540:960;
  const ctx=canvas.getContext('2d');if(!ctx)throw Error('描画機能を利用できません');
  if(typeof canvas.captureStream!=='function'||typeof MediaRecorder==='undefined')throw Error('このブラウザは動画の書き出しに対応していません。AndroidではChromeでお試しください。');
@@ -218,14 +220,13 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    const elapsed=Math.min((performance.now()-start)/1000,total);const w=canvas.width,h=canvas.height;
    let pos=elapsed-intro,clipIndex=0;while(clipIndex<o.durations.length-1&&pos>=sceneDurations[clipIndex]){pos-=sceneDurations[clipIndex];clipIndex++}
    const clip=o.photos[clipIndex];
-   const pauseBgm=elapsed>=intro&&(outro===0||elapsed<total-outro)&&
-    (clip?.pauseBgm===true||(o.pauseBgmDuringVideo&&clip?.kind==='video'));
-   if(extraTracks.length){for(const track of extraTracks){if(elapsed>=track.start&&!track.started){track.started=true;void track.audio.play().catch(()=>{})}if(elapsed>=track.end&&track.started){track.audio.pause()}const inRange=elapsed>=track.start&&elapsed<track.end;const fadeIn=track.fade>0?Math.min(1,Math.max(0,(elapsed-track.start)/track.fade)):1;const fadeOut=Number.isFinite(track.end)&&track.fade>0?Math.min(1,Math.max(0,(track.end-elapsed)/track.fade)):1;const target=inRange&&!pauseBgm?track.volume*(o.volume/100)*Math.min(fadeIn,fadeOut):0;track.gain.gain.setTargetAtTime(target,ac!.currentTime,.025)}}
+   const musicLevel=levelAt(elapsed-intro)*o.volume/100;
+   if(extraTracks.length){for(const track of extraTracks){if(elapsed>=track.start&&!track.started){track.started=true;void track.audio.play().catch(()=>{})}if(elapsed>=track.end&&track.started){track.audio.pause()}const inRange=elapsed>=track.start&&elapsed<track.end;const fadeIn=track.fade>0?Math.min(1,Math.max(0,(elapsed-track.start)/track.fade)):1;const fadeOut=Number.isFinite(track.end)&&track.fade>0?Math.min(1,Math.max(0,(track.end-elapsed)/track.fade)):1;const target=inRange?track.volume*musicLevel*Math.min(fadeIn,fadeOut):0;track.gain.gain.setTargetAtTime(target,ac!.currentTime,.025)}}
    if(audio && !musicStarted && elapsed>=(o.bgmStart??0)){
     musicStarted=true;
     void audio.play().catch(()=>{});
    }
-   if(bgmGain){const firstSwitch=o.musicSwitches?.[0]?.start??Infinity;const target=elapsed<(o.bgmStart??0)||elapsed>=firstSwitch||pauseBgm?0:o.volume/100;if(Math.abs(bgmGain.gain.value-target)>.001)bgmGain.gain.setTargetAtTime(target,ac!.currentTime,.035)}
+   if(bgmGain){const firstSwitch=o.musicSwitches?.[0]?.start??Infinity;const target=elapsed<(o.bgmStart??0)||elapsed>=firstSwitch?0:musicLevel;if(Math.abs(bgmGain.gain.value-target)>.001)bgmGain.gain.setTargetAtTime(target,ac!.currentTime,.035)}
    const inEnding=outro>0&&elapsed>=total-outro;
    const scene=elapsed<intro?-1:inEnding?o.photos.length:clipIndex;
    const wasVideo=o.photos[previousScene]?.kind==='video';
