@@ -6,6 +6,10 @@ export function readBeatCount(value:unknown):BeatCount{
 }
 export const fadeLength=(beats:BeatCount)=>beats===1?0.16:0.36;
 
+export function sceneFadeSeconds(duration:number,rhythmFade?:number){
+ return Math.min(rhythmFade??0.85,duration*0.6);
+}
+
 type Accent={time:number;strength:number};
 type Rhythm={length:number;period:number;downbeat:number};
 type Track={start:number;page?:number;offset:number;rhythm?:Rhythm};

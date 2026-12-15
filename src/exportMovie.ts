@@ -1,3 +1,4 @@
+import {sceneFadeSeconds} from './rhythm';
 import {loadSong,type Cut} from './musicCuts';
 
 type Player=Pick<HTMLAudioElement,'play'|'pause'>;
@@ -192,6 +193,12 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
      drawImage(ctx, titleArtwork, w, h, 1, 0);
     } else if(albumTitle){ctx.drawImage(albumTitle,0,0,w,h);ctx.fillStyle='#865b63';ctx.font='bold '+Math.round(w*.055)+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(o.title,w*.51,h*.50,w*.65)}else drawOpening(ctx,o,w,h,time,openingImg);
   }
+  // Blend the fully composed frames once, including margins and overlays.
+  const previousFrame=document.createElement('canvas');
+  previousFrame.width=canvas.width;
+  previousFrame.height=canvas.height;
+  const previousCtx=previousFrame.getContext('2d')!;
+  let previousScene=-1;
   while(true){
    const elapsed=Math.min((performance.now()-start)/1000,total);const w=canvas.width,h=canvas.height;
    let pos=elapsed-intro,clipIndex=0;while(clipIndex<o.durations.length-1&&pos>=sceneDurations[clipIndex]){pos-=sceneDurations[clipIndex];clipIndex++}
@@ -208,6 +215,16 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
     videos[lastVideoIndex]?.pause();
     lastVideoIndex=-1;
    }
+   const inEnding=outro>0&&elapsed>=total-outro;
+   const scene=elapsed<intro?-1:inEnding?o.photos.length:clipIndex;
+   const effect=inEnding?o.endingTransition:clip?.effect;
+   const fade=scene>=0&&(effect==='fade'||(effect==='random'&&clipIndex%4===0));
+   if(scene!==previousScene&&fade){
+    previousCtx.fillStyle='#1c1425';
+    previousCtx.fillRect(0,0,w,h);
+    previousCtx.drawImage(canvas,0,0);
+   }
+   previousScene=scene;
    ctx.fillStyle='#1c1425';ctx.fillRect(0,0,w,h);
    if(elapsed<intro){
     paintOpening(ctx,w,h,elapsed*6/intro);
@@ -219,10 +236,9 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
     const previousMedia=imgs[previousIndex]??videos[previousIndex];
     const drawPrevious=()=>{if(previous&&previousMedia)drawPageMedia(ctx,previousMedia,w,h,previous)};
     const progress=Math.min(1,t/.85);
-    if(effect!=='none'&&effect!=='page'&&progress<1)drawPrevious();
+    if((effect==='wipe'||effect==='circle')&&progress<1)drawPrevious();
     ctx.save();
     if(progress<1){
-     if(effect==='fade')ctx.globalAlpha=progress;
      if(effect==='wipe'||effect==='circle'){
       ctx.beginPath();
       if(effect==='wipe')ctx.rect(0,0,w*progress,h);
@@ -244,7 +260,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
      ctx.restore();
     }
    }
-   else{const t=pos,index=clipIndex;const lead=videoLeads[index];const mediaTime=Math.max(0,t-lead);const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const effect=photo.effect==='random'?['fade','wipe','circle','blur'][index%4]:photo.effect;const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(effect)){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0){const previousMedia=imgs[index-1]??(endingMedia.length&&index===o.photos.length-1?videos[index-1]:null);if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,o.photos[index-1]);}}ctx.save();ctx.globalAlpha=effect==='fade'?Math.min(1,t/(photo.kind==='video' ? 0.85 : o.rhythmFade??0.85)):1;
+   else{const t=pos,index=clipIndex;const lead=videoLeads[index];const mediaTime=Math.max(0,t-lead);const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const effect=photo.effect==='random'?['fade','wipe','circle','blur'][index%4]:photo.effect;const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&['wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(effect)){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0){const previousMedia=imgs[index-1]??(endingMedia.length&&index===o.photos.length-1?videos[index-1]:null);if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,o.photos[index-1]);}}ctx.save();
  if(effect==='page'&&index===0&&intro===0){ctx.translate(w,0);ctx.scale(Math.max(.01,Math.min(1,t/.65)),1);ctx.translate(-w,0)}
  const synced=o.rhythmFade&&photo.kind!=='video';
  const turnSeconds=synced?Math.min(PAGE_TURN_SECONDS,d*0.65):PAGE_TURN_SECONDS;
@@ -274,6 +290,16 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
     ctx.fillStyle='#251b2d';
     ctx.fillRect(0,0,w,h);
     const previousMedia=imgs[index-1]??videos[index-1];if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,previous);drawNameplate(ctx,w,h,previous.nameplate);if(previous.caption){ctx.fillStyle=previous.captionColor??'#fff';ctx.font=(previous.captionWeight??700)+' '+Math.round((previous.captionSize??22)*w/350)+'px sans-serif';ctx.textAlign='center';ctx.fillText(previous.caption,w*(previous.captionX??50)/100,h*(previous.captionY??83)/100,w*.85)}}ctx.restore()}
+   }
+   if(fade){
+    const time=inEnding?elapsed-(total-outro):pos;
+    const duration=inEnding||endingMedia.length>0&&scene===o.photos.length-1?0.85:sceneFadeSeconds(o.durations[clipIndex],clip.kind==='video'?undefined:o.rhythmFade);
+    if(time<duration){
+     ctx.save();
+     ctx.globalAlpha=1-time/duration;
+     ctx.drawImage(previousFrame,0,0);
+     ctx.restore();
+    }
    }
    o.onProgress(Math.min(100,Math.round(elapsed/total*100)));
    if(elapsed>=total)break;

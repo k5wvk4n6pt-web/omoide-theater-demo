@@ -1,4 +1,4 @@
-import {alignPhotos,analyzeSong,fadeLength,readBeatCount,type BeatCount} from './rhythm';
+import {alignPhotos,analyzeSong,sceneFadeSeconds,fadeLength,readBeatCount,type BeatCount} from './rhythm';
 import {MusicCuts} from './MusicCuts';
 import {loadSong,readCuts,remaining,type Song,type Cut} from './musicCuts';
 import {endingTransitions,readEndingTransition} from './endingTransition';
@@ -159,7 +159,7 @@ async function refreshProjects(){const list=await listProjects();setProjects(lis
 
 const [title,setTitle]=useState('');
 const [endingTransition,setEndingTransition]=useState<EndingTransition>('none');
-const [lastEndingFrame,setLastEndingFrame]=useState('');
+const [lastVideoFrame,setLastVideoFrame]=useState('');
 const [endingStyle,setEndingStyle]=useState<'message'|'fuji_graduation'|'none'|'upload'>('message');
 const [ending,setEnding]=useState('ありがとう、たくさんの思い出');
 const [sticker,setSticker]=useState('none');
@@ -484,17 +484,18 @@ const startedAt=previewEpoch.current+(sceneStart+offset)*1000;
 setPreviewPosition(sceneStart+offset);
 const progress=window.setInterval(()=>setPreviewPosition(Math.min(sceneStart+seconds,sceneStart+offset+(performance.now()-startedAt)/1000)),100);
 const timer=window.setTimeout(()=>{
+  const video=previewVideo.current;
+  if(playingVideo)setLastVideoFrame('');
+  if(playingVideo&&video?.videoWidth&&video.readyState>=2){
+   const canvas=document.createElement('canvas');
+   canvas.width=Math.min(640,video.videoWidth);
+   canvas.height=Math.round(canvas.width*video.videoHeight/video.videoWidth);
+   try{canvas.getContext('2d')?.drawImage(video,0,0,canvas.width,canvas.height);setLastVideoFrame(canvas.toDataURL('image/jpeg',.85));}catch{}
+  }
  setSceneOffset(0);
  if(phase==='intro'){setPhase('photos');setPlayIndex(0)}
  else if(phase==='photos'&&playIndex<photos.length-1){setPlayIndex(i=>i+1)}
  else if(phase==='photos'&&outro>0){
-  const video=previewVideo.current;
-  if(endingTransition!=='none'&&playingVideo&&video?.videoWidth&&video.readyState>=2){
-   const canvas=document.createElement('canvas');
-   canvas.width=Math.min(640,video.videoWidth);
-   canvas.height=Math.round(canvas.width*video.videoHeight/video.videoWidth);
-   try{canvas.getContext('2d')?.drawImage(video,0,0,canvas.width,canvas.height);setLastEndingFrame(canvas.toDataURL('image/jpeg',.85));}catch{}
-  }
   setPhase('outro');
  }
  else{setPlaying(false);setPhase('intro');setPlayIndex(0);setPreviewPosition(0)}
@@ -745,9 +746,35 @@ const hasOpeningArtwork=opening==='fuji_graduation'||opening==='album'||openingC
 const transitionEffect=chosenTransition==='circle'&&playIndex===0&&intro===0?'none':chosenTransition;
 const showTransitionUnderlay=['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(transitionEffect??'');
 const lastMainPhoto=photos[photos.length-1];
-const endingUnderlay=lastMainPhoto?.kind==='video'?lastEndingFrame:lastMainPhoto?.url;
+
 const visibleNameplate=!titleCardStill&&!visibleCard&&(!playing||phase==='photos')?activePhoto?.nameplate:undefined;
 const activeDuration=computed[playing?playIndex:selected]||duration;
+const previousPhoto=phase==='outro'?lastMainPhoto:photos[playIndex-1];
+const previousImage=previousPhoto?.kind==='video'?lastVideoFrame:previousPhoto?.url;
+const fadeSeconds=sceneFadeSeconds(activeDuration,syncRhythm&&!playingVideo?rhythmFadeSeconds:undefined);
+const nextImage=playing&&phase!=='outro'?photos[phase==='intro'?0:playIndex+1]:undefined;
+useEffect(()=>{
+ if(!nextImage||nextImage.kind==='video')return;
+ const image=new Image();
+ image.src=nextImage.url;
+ void image.decode().catch(()=>{});
+ return ()=>{image.removeAttribute('src')};
+},[nextImage]);
+function outgoingImage(src:string,photo:Photo){
+ const plate=photo.nameplate;
+ return <div className="underlayClip">
+  <img src={src} alt="" style={{
+   transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)',
+   scale:photo.effect==='zoom'?1.13:photo.effect==='slide'?1.06:1,
+   translate:photo.effect==='slide'?'-5% 0':undefined
+  }}/>
+  {plate&&<div className="photoNameplate" style={{left:plate.x+'%',top:plate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio}}>
+   <img src={nameplateArtwork[plate.color]} alt="" style={plate.color==='pink'?{clipPath:pinkNameplateClip}:undefined}/>
+   <NameplateText plate={plate}/>
+  </div>}
+ </div>;
+}
+
 const activeSubtitle=activePhoto?.subtitles?.find(c=>displayedSubtitleTime>=c.start&&displayedSubtitleTime<c.end);
 const shownSticker=activePhoto?.sticker??sticker;
 const symbols:Record<string,string>={bear:'🧸',rabbit:'🐰',camera:'📷',clapper:'🎬',bouquet:'💐',crown:'👑',graduation:'🎓',diploma:'📜',cake:'🎂',gift:'🎁',balloons:'🎈',rainbow:'🌈',star:'⭐',heart:'💗',music:'🎵',treble:'🎼',sparkles:'✨'};
@@ -1009,7 +1036,7 @@ function startPreview(){
  const card=nextPhase==='intro'?openingClip:nextPhase==='outro'?endingClip:null;
  const clip=nextPhase==='photos'?photos[nextIndex]:card;
  const lead=nextPhase==='photos'?videoLeads[nextIndex]??0:nextPhase==='outro'?endingLead:0;
- if(nextPhase!=='outro')setLastEndingFrame('');
+ if(nextPhase!=='outro')setLastVideoFrame('');
  stopMusic();
  const pause=(nextPhase==='photos'&&photos[nextIndex]?.pauseBgm===true)||(pauseBgmDuringVideo&&clip?.kind==='video');
  syncPreviewBgm(pause);
@@ -1385,20 +1412,21 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </div>:null}
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
-<section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={analyzing&&!playing} onClick={startPreview}>{playing?'■ 停止':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
+<section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={analyzing&&!playing} onClick={startPreview}>{playing?'■ 停止':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
 {playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
-  <div className="underlayClip">{endingUnderlay?<img src={endingUnderlay} alt="" style={{transform:'scale('+(lastMainPhoto?.zoom??1)+') translate('+(lastMainPhoto?.offsetX??0)+'%,'+(lastMainPhoto?.offsetY??0)+'%)'}}/>:null}</div>
+  {previousImage&&outgoingImage(previousImage,lastMainPhoto)}
 </div>:null}
-{playing&&phase==='photos'&&playIndex===0&&(hasOpeningArtwork&&showTransitionUnderlay||intro>0&&transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
- {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:hasOpeningArtwork?<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
+{playing&&phase==='photos'&&playIndex===0&&((hasOpeningArtwork||openingClip?.kind==='video'&&lastVideoFrame)&&showTransitionUnderlay||intro>0&&transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
+ {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:openingClip?.kind==='video'&&lastVideoFrame?<img src={lastVideoFrame} alt=""/>:hasOpeningArtwork?<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
 </div>:null}
 {playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
 {showOpening&&opening==='album'?<div className="albumCustomTitle"><span>{title}</span></div>:null}
-{playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&photos[playIndex-1].kind!=='video'?<div key={'under-'+sceneKey} className="transitionUnderlay"><div className="underlayClip"><img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/></div></div>:null}
+{playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&previousImage?
+ <div key={'under-'+sceneKey} className="transitionUnderlay">{outgoingImage(previousImage,previousPhoto)}</div>:null}
 <div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):playing&&phase==='outro'?'animate '+endingTransition:'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
 <video ref={previewVideo} playsInline onPointerDown={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={stopAdjustedClipAudio} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
 </div>
-{titleCardStill||visibleCard?null:activePhoto?(activePhoto.kind==='video'?null:<div key={sceneKey+'-'+activePhoto.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{...(playing&&syncRhythm&&transitionEffect==='fade'?{animation:'rhythmFade '+rhythmFadeSeconds+'s linear both',animationDelay:-sceneOffset+'s'}:{}),'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={activePhoto.url} alt="選択中の写真" style={{transform:'scale('+(activePhoto.zoom??1)+') translate('+(activePhoto.offsetX??0)+'%,'+(activePhoto.offsetY??0)+'%)'}} /></div>):<span>上のボタンから写真や動画を追加できます</span>}
+{titleCardStill||visibleCard?null:activePhoto?(activePhoto.kind==='video'?null:<div key={sceneKey+'-'+activePhoto.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={activePhoto.url} alt="選択中の写真" style={{transform:'scale('+(activePhoto.zoom??1)+') translate('+(activePhoto.offsetX??0)+'%,'+(activePhoto.offsetY??0)+'%)'}} /></div>):<span>上のボタンから写真や動画を追加できます</span>}
 {visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
 {(showOpening&&(opening==='none'||opening==='upload'&&!openingMedia)||showEnding&&(endingStyle==='none'||endingStyle==='upload'&&!endingMedia))?
  <span>{(showOpening?opening:endingStyle)==='none'?'なし':'画像または動画を選んでください'}</span>:null}
@@ -1412,9 +1440,9 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {!titleCardStill&&activeSubtitle&&(!playing||phase==='photos')?<div className="timedSubtitle" style={{color:activePhoto.subtitleColor??'#ffffff',fontSize:(activePhoto.subtitleSize??22)+'px',WebkitTextStroke:'0.5px '+(activePhoto.subtitleOutline??'#202020'),textShadow:'-1px -1px 0 '+(activePhoto.subtitleOutline??'#202020')+', 1px 1px 0 '+(activePhoto.subtitleOutline??'#202020')}}>{activeSubtitle.text}</div>:null}
 {!titleCardStill&&activePhoto?.caption&&(!playing||phase==='photos')?<div key={activePhoto.id+'-'+sceneKey} className={'photoCaption '+(editTool==='text'?'draggableCaption':'')+(playing&&phase==='photos'?' captionMotion-'+(activePhoto.captionMotion??'none'):'')} style={{left:(activePhoto.captionX??50)+'%',top:(activePhoto.captionY??83)+'%',bottom:'auto',right:'auto',fontFamily:activePhoto.captionFont==='cursive'?'Yomogi, cursive':activePhoto.captionFont??'sans-serif',color:activePhoto.captionColor??'#ffffff',fontSize:(activePhoto.captionSize??22)+'px',fontWeight:activePhoto.captionWeight??700,textShadow:'none',background:activePhoto.captionBackground?'rgba(0,0,0,.58)':'transparent'}} onPointerDown={e=>{if(!scrubbing&&editTool==='text')beginDrag(e,'caption')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>{activePhoto.captionOutline?<span aria-hidden="true" className="captionOutlineLayer" style={{WebkitTextStroke:((activePhoto.captionWeight??700)>=900?'3.2px ':(activePhoto.captionWeight??700)>=700?'2.2px ':'1.2px ')+(activePhoto.captionOutlineColor??'#222222')}}>{activePhoto.caption}</span>:null}<span className="captionFillLayer" style={{WebkitTextStroke:(activePhoto.captionWeight??700)>=900?'1.35px '+(activePhoto.captionColor??'#ffffff'):(activePhoto.captionWeight??700)>=700?'.65px '+(activePhoto.captionColor??'#ffffff'):'0px transparent',paintOrder:'stroke fill'}}>{activePhoto.caption}</span></div>:null}
 {movingNameplate&&editTool==='nameplate'&&!playing?<div className="nameplateCenterGuide" aria-hidden="true"/>:null}
-{visibleNameplate?<div className={'photoNameplate'+(!playing&&!scrubbing&&editPage==='main'&&editTool==='nameplate'?' movable':'')}
+{visibleNameplate?<div key={sceneKey} className={'photoNameplate'+(!playing&&!scrubbing&&editPage==='main'&&editTool==='nameplate'?' movable':'')}
  onPointerDown={e=>{if(!scrubbing&&editPage==='main'&&editTool==='nameplate')beginDrag(e,'nameplate')}}
- onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} style={{left:visibleNameplate.x+'%',top:visibleNameplate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio}}>
+ onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} style={{animation:playing&&transitionEffect==='fade'?'trCross var(--fade-seconds) linear var(--fade-delay) both':undefined,left:visibleNameplate.x+'%',top:visibleNameplate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio}}>
  <img src={nameplateArtwork[visibleNameplate.color]} alt="" style={visibleNameplate.color==='pink'?{clipPath:pinkNameplateClip}:undefined}/>
  <NameplateText plate={visibleNameplate}/>
 </div>:null}

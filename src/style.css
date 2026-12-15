@@ -5,11 +5,11 @@
 .scenePhoto{position:absolute;inset:0;overflow:hidden;display:flex;align-items:center;justify-content:center}
 .scenePhoto img{width:100%;height:100%;object-fit:contain}
 .scenePhoto.animate.zoom img{animation:photoZoom var(--scene-duration) ease-in-out both}
-.scenePhoto.animate.fade{animation:photoFade var(--scene-duration) ease-in-out both}
+
 .scenePhoto.animate.slide img{animation:photoSlide var(--scene-duration) ease-in-out both}
 @keyframes photoZoom{from{scale:1}to{scale:1.13}}
-@keyframes rhythmFade{from{opacity:0}to{opacity:1}}
-@keyframes photoFade{0%{opacity:0}15%{opacity:1}88%{opacity:1}100%{opacity:0}}
+
+
 @keyframes photoSlide{from{translate:5% 0;scale:1.06}to{translate:-5% 0;scale:1.06}}
 .curtainOverlay{position:absolute;inset:0;z-index:3;overflow:hidden;pointer-events:none}
 .curtainPanel{position:absolute;top:0;bottom:0;width:51%;background:repeating-linear-gradient(90deg,#470c20 0%,#9c2545 9%,#5c112b 17%,#b02c4b 24%,#590f29 32%);box-shadow:inset 0 0 25px #1a0719}
@@ -170,7 +170,7 @@ input[type="file"][hidden]{display:none!important}
 
 .scenePhoto.animate.none{animation:none!important}.scenePhoto.animate.wipe{animation:trWipe var(--beat-reveal,.85s) both!important}.scenePhoto.animate.slideUp{animation:trUp var(--beat-reveal,.85s) both!important}.scenePhoto.animate.circle{animation:trCircle var(--circle-duration,.85s) ease-out!important}.scenePhoto.animate.blinds,.scenePhoto.animate.mosaic{animation:trWipe var(--beat-reveal,.85s) steps(8) both!important}.scenePhoto.animate.flash{animation:trFlash var(--beat-reveal,.85s) both!important}.scenePhoto.animate.blur{animation:trBlur var(--beat-reveal,.85s) both!important}@keyframes trWipe{from{clip-path:inset(0 100% 0 0)}to{clip-path:inset(0)}}@keyframes trUp{from{transform:translateY(100%)}to{transform:translateY(0)}}@keyframes trCircle{from{-webkit-clip-path:circle(1% at 50% 50%);clip-path:circle(1% at 50% 50%)}to{-webkit-clip-path:circle(76% at 50% 50%);clip-path:circle(76% at 50% 50%)}}@keyframes trFlash{from{filter:brightness(4);opacity:.3}to{filter:brightness(1);opacity:1}}@keyframes trBlur{from{filter:blur(16px)}to{filter:blur(0)}}
 
-.transitionUnderlay{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;animation:underlayHide .9s step-end both}.transitionUnderlay>img{width:100%;height:100%;object-fit:contain}.scenePhoto.animate.fade{animation:trCross var(--beat-reveal,.85s) both!important}.scenePhoto.animate.fade img{animation:none!important}@keyframes underlayHide{0%{visibility:visible}100%{visibility:hidden}}@keyframes trCross{from{opacity:0}to{opacity:1}}
+.transitionUnderlay{position:absolute;inset:0;z-index:0;overflow:hidden;pointer-events:none;animation:underlayHide .9s step-end both}.transitionUnderlay>img{width:100%;height:100%;object-fit:contain}.scenePhoto.animate.fade{animation:trCross var(--fade-seconds,.85s) linear var(--fade-delay,0s) both}.scenePhoto.animate.fade img{animation:none!important}@keyframes underlayHide{0%{visibility:visible}100%{visibility:hidden}}@keyframes trCross{from{opacity:0}to{opacity:1}}
 
 /* v6.9: overlap the inner right edge of the album aperture */
 
