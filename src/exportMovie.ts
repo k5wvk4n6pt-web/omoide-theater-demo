@@ -141,11 +141,23 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
   return await new Promise<HTMLVideoElement>((resolve,reject)=>{const v=document.createElement('video');v.muted=true;v.playsInline=true;v.preload='auto';v.onloadeddata=()=>resolve(v);v.onerror=()=>reject(new Error('動画を読み込めませんでした。対応形式の動画を選んでください'));v.src=p.url;v.load()});
  }));
  let lastVideoIndex=-1;
- let preparedVideoIndex=-1;
+ // Seek while the previous scene is still visible, never at the first
+ // frame of a transition. Trigger decoding only for the next still.
+ function prepareScene(index:number){
+  const video=videos[index];
+  const start=o.photos[index]?.trimStart??0;
+  if(video&&Math.abs(video.currentTime-start)>.001)video.currentTime=start;
+  const image=imgs[index];
+  if(image instanceof HTMLImageElement)void image.decode().catch(()=>{});
+ }
+ prepareScene(0);
  const fontNames=[...new Set(o.photos.map(p=>p.captionFont==='cursive'?'Yomogi':p.captionFont?.split(',')[0]?.trim()).filter((name):name is string=>name==='Yomogi'||name==='Zen Kurenaido'))];
  if(fontNames.length&&document.fonts){await Promise.all(fontNames.map(async name=>{try{await document.fonts.load('24px "'+name+'"','あいうえお思い出');}catch{throw new Error('手書きフォントを読み込めませんでした。通信状態を確認してもう一度お試しください')}}))}
 
- const stream=canvas.captureStream(24);
+ // The draw loop controls the frame rate. A second capture timer can
+ // drop intermediate fade frames when the two timers drift apart.
+ const fps=30;
+ const stream=canvas.captureStream();
  let ac:AudioContext|null=null,interval:number|undefined,audio:Player|undefined,bgmGain:GainNode|null=null;
  let voiceSource:AudioBufferSourceNode|undefined;
  const extraTracks:{audio:Player;gain:GainNode;start:number;end:number;volume:number;fade:number;started:boolean}[]=[];
@@ -196,6 +208,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
   previousFrame.height=canvas.height;
   const previousCtx=previousFrame.getContext('2d')!;
   let previousScene=-1;
+  let frameNumber=0;
   while(true){
    const elapsed=Math.min((performance.now()-start)/1000,total);const w=canvas.width,h=canvas.height;
    let pos=elapsed-intro,clipIndex=0;while(clipIndex<o.durations.length-1&&pos>=sceneDurations[clipIndex]){pos-=sceneDurations[clipIndex];clipIndex++}
@@ -214,8 +227,11 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    }
    const inEnding=outro>0&&elapsed>=total-outro;
    const scene=elapsed<intro?-1:inEnding?o.photos.length:clipIndex;
-   const effect=inEnding?o.endingTransition:clip?.effect;
-   const fade=scene>=0&&(effect==='fade'||(effect==='random'&&clipIndex%4===0));
+   if(scene!==previousScene&&scene>=0)prepareScene(scene+1);
+   const effect=inEnding?o.endingTransition:clip?.effect==='random'
+    ?['fade','wipe','circle','blur'][(clipIndex-openingMedia.length)%4]
+    :clip?.effect;
+   const fade=scene>=0&&effect==='fade';
    if(scene!==previousScene&&fade){
     previousCtx.fillStyle='#1c1425';
     previousCtx.fillRect(0,0,w,h);
@@ -257,7 +273,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
      ctx.restore();
     }
    }
-   else{const t=pos,index=clipIndex;const lead=videoLeads[index];const mediaTime=Math.max(0,t-lead);const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const effect=photo.effect==='random'?['fade','wipe','circle','blur'][index%4]:photo.effect;const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&['wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(effect)){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0){const previousMedia=imgs[index-1]??(endingMedia.length&&index===o.photos.length-1?videos[index-1]:null);if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,o.photos[index-1]);}}ctx.save();
+   else{const t=pos,index=clipIndex;const lead=videoLeads[index];const mediaTime=Math.max(0,t-lead);const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&['wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(effect??'')){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0){const previousMedia=imgs[index-1]??videos[index-1];if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,o.photos[index-1]);}}ctx.save();
  if(effect==='page'&&index===0&&intro===0){ctx.translate(w,0);ctx.scale(Math.max(.01,Math.min(1,t/.65)),1);ctx.translate(-w,0)}
  const synced=o.rhythmFade&&photo.kind!=='video';
  const turnSeconds=synced?Math.min(PAGE_TURN_SECONDS,d*0.65):PAGE_TURN_SECONDS;
@@ -275,7 +291,6 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
  ctx.restore();
  if(photo.kind==='video'){
   const v=videos[index];if(v){
-   if(preparedVideoIndex!==index){preparedVideoIndex=index;v.currentTime=photo.trimStart??0;}
    if(t>=lead&&lastVideoIndex!==index){lastVideoIndex=index;void v.play().catch(()=>{})}
    if(v.readyState>=2&&drawPageMedia(ctx,v,w,h,photo))renderedVideoFrames++;
   }
@@ -300,7 +315,11 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    }
    o.onProgress(Math.min(100,Math.round(elapsed/total*100)));
    if(elapsed>=total)break;
-   await sleep(1000/24);
+   // Anchor deadlines to the original clock instead of adding render
+   // time to every interval. Skip missed deadlines on slow devices.
+   const now=performance.now();
+   frameNumber=Math.max(frameNumber+1,Math.floor((now-start)*fps/1000)+1);
+   await sleep(Math.max(0,start+frameNumber*1000/fps-now));
   }
   await sleep(250);recorder.stop();const blob=await result;if(o.photos.some(p=>p.kind==='video')&&renderedVideoFrames===0)throw Error('動画の映像を取得できませんでした。黒い画面の動画を保存しないため、書き出しを中止しました。');if(!blob.size)throw Error('動画ファイルが空でした');o.onProgress(100);return {blob,extension:mime.includes('mp4')?'mp4':'webm'};
  }finally{if(typeof videos!=='undefined')videos.forEach(v=>v?.pause());if(interval!==undefined)clearInterval(interval);if(audio)audio.pause();extraTracks.forEach(track=>track.audio.pause());if(ac&&ac!==o.voiceMix?.context)void ac.close();stream.getTracks().forEach(track=>track.stop())}
