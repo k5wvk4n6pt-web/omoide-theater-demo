@@ -1,10 +1,11 @@
 import {loadSong,type Song} from './musicCuts';
 
-export const rhythmFadeSeconds=0.36;
+export type BeatCount=1|4;
+export const fadeLength=(beats:BeatCount)=>beats===1?0.16:0.36;
 
 type Accent={time:number;strength:number};
-type Rhythm={length:number;accents:Accent[]};
-type Track={start:number;offset:number;rhythm?:Rhythm;period?:number};
+type Rhythm={length:number;period:number;downbeat:number};
+type Track={start:number;page?:number;offset:number;rhythm?:Rhythm};
 
 export async function analyzeSong(song:Song):Promise<Rhythm>{
  const context=new OfflineAudioContext(1,1,22050);
@@ -41,61 +42,99 @@ export async function analyzeSong(song:Song):Promise<Rhythm>{
    if(i>=0&&i<peaks.length)peaks[i]=Math.min(1,accent.strength)*(1-Math.abs(delta)/5);
   }
  }
+ // Score repeated onsets over eight beats. Refine the winning lag below
+ // the 10 ms analysis resolution to avoid cumulative drift on long songs.
+ let best=0,lag=0;
+ for(let step=30;step<=100;step+=0.25){
+  let score=0;
+  for(const accent of accents){
+   const frame=Math.round(accent.time*buffer.sampleRate/hop);
+   for(let n=1;n<=8;n++)score+=(peaks[frame+Math.round(n*step)]??0)*Math.sqrt(accent.strength)/n;
+  }
+  // Prefer the faster pulse when every other onset scores almost as well.
+  if(score>best*1.08){best=score;lag=step}
+ }
+ if(!lag||accents.length<3)throw new Error('拍を検出できませんでした');
+ const rough=lag*hop/buffer.sampleRate;
+ let period=rough,downbeat=0,confidence=-1;
+ // Project onsets onto candidate beat grids. Their circular mean gives
+ // the beat phase, even when the file starts with silence.
+ for(let delta=-100;delta<=100;delta++){
+  const candidate=rough+delta*0.0001;
+  let x=0,y=0;
+  for(const accent of accents){
+   const angle=2*Math.PI*accent.time/candidate;
+   x+=Math.cos(angle)*accent.strength;
+   y+=Math.sin(angle)*accent.strength;
+  }
+  const magnitude=Math.hypot(x,y);
+  if(magnitude>confidence){
+   confidence=magnitude;
+   period=candidate;
+   downbeat=Math.atan2(y,x)*period/(2*Math.PI);
+  }
+ }
+ // Choose the strongest recurring position in a four-beat bar.
+ const weights=[0,0,0,0];
  for(const accent of accents){
-  const frame=Math.round(accent.time*buffer.sampleRate/hop);
-  let support=0;
-  for(let period=32;period<=85;period++){
-   let hits=0;
-   for(let beat=1;beat<=4;beat++){
-    hits+=(peaks[frame-period*beat]??0)+(peaks[frame+period*beat]??0);
-   }
-   support=Math.max(support,hits);
-  }
-  accent.strength=Math.sqrt(accent.strength)*(1+support*support/8);
+  const beat=Math.round((accent.time-downbeat)/period);
+  if(Math.abs(accent.time-downbeat-beat*period)<period*0.2)weights[beat%4]+=accent.strength;
  }
- return {length:buffer.duration,accents};
+ const strongest=Math.max(...weights);
+ const firstBeat=Math.round((accents[0].time-downbeat)/period);
+ const barStart=weights[firstBeat%4]>=strongest*0.95?firstBeat%4:weights.indexOf(strongest);
+ return {length:buffer.duration,period,downbeat:downbeat+barStart*period};
 }
 
-function nearestAccent(time:number,tracks:Track[],windowSize:number){
- let best:number|undefined,score=0;
- function consider(at:number,strength:number){
-  const distance=Math.abs(at-time);
-  const weight=strength/(1+distance*4);
-  if(distance<=windowSize&&weight>score){
-   best=at;
-   score=weight;
+type Scene={duration:number;lead:number;fixed:boolean;midpoint:number};
+
+export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],tracks:Track[],beats:BeatCount){
+ const timed=tracks.filter(track=>track.page===undefined).sort((a,b)=>a.start-b.start);
+ const anchored=new Map(tracks.filter(track=>track.page!==undefined).map(track=>[track.page,track]));
+ let track:Track|undefined;
+ let next=0;
+ function advance(time:number){
+  while(next<timed.length&&timed[next].start<=time)track=timed[next++];
+ }
+ function boundary(track:Track,time:number,nearest:boolean){
+  if(!track.rhythm)return;
+  const {period,downbeat,length}=track.rhythm;
+  const spacing=period*beats;
+  const origin=track.start-track.offset;
+  const loop=length===Infinity?0:Math.floor((time-origin)/length)*length;
+  const first=origin+loop+downbeat;
+  const count=(time-first)/spacing;
+  const index=nearest?Math.round(count):Math.floor(count+0.00001)+1;
+  return first+index*spacing;
+ }
+ let intro=opening;
+ advance(opening);
+ if(track&&opening>0&&!videoOpening&&scenes.length&&!scenes[0].fixed&&!anchored.has(0)){
+  const midpoint=scenes[0].midpoint;
+  const beat=boundary(track,opening+midpoint,true);
+  if(beat!==undefined&&beat-midpoint>=Math.max(0.5,track.start)&&beat-midpoint<(timed[next]?.start??Infinity)){
+   intro=beat-midpoint;
   }
  }
- tracks.forEach(({start,offset,rhythm,period},index)=>{
-  const end=tracks[index+1]?.start??Infinity;
-  if(start>time+windowSize||end<time-windowSize)return;
-  consider(start,100);
-  if(period){
-   consider(start+Math.max(0,Math.round((time-start)/period))*period,1);
+ let time=intro;
+ const computed=scenes.map((scene,index)=>{
+  advance(time);
+  const change=anchored.get(index);
+  if(change)track={...change,start:time};
+  let duration=scene.duration;
+  if(!scene.fixed){
+   const nextMidpoint=anchored.has(index+1)?0:scenes[index+1]?.midpoint??0;
+   const beat=track&&boundary(track,time+scene.midpoint,false);
+   const switchTime=timed[next]?.start??Infinity;
+   if(beat!==undefined&&track?.rhythm){
+    const end=Math.min(beat-nextMidpoint,switchTime);
+    duration=end-time;
+    // A clip or a song change can end just before the next beat.
+    if(duration<0.14)duration+=track.rhythm.period*beats;
+   }else if(switchTime-time>=0.14)duration=Math.min(duration,switchTime-time);
   }
-  if(!rhythm)return;
-  const origin=start-offset;
-  for(const accent of rhythm.accents){
-   const first=origin+accent.time;
-   const at=first+Math.round((time-first)/rhythm.length)*rhythm.length;
-   if(at>=start&&at<end)consider(at,accent.strength);
-  }
+  time+=duration+scene.lead;
+  return duration;
  });
- return best;
-}
-
-export function alignPhotos(durations:number[],starts:number[],tracks:Track[],fixed:Set<number>,midpoints:number[]){
- const result=[...durations];
- for(let i=1;i<durations.length;i++){
-  if(fixed.has(i))continue;
-  const radius=Math.min(0.55,durations[i-1]*0.2,durations[i]*0.2);
-  const midpoint=midpoints[i-1];
-  const beat=nearestAccent(starts[i]+midpoint,tracks,radius);
-  if(beat===undefined)continue;
-  const target=beat-midpoint;
-  const shift=Math.round((target-starts[i])*1000)/1000;
-  result[i-1]+=shift;
-  result[i]-=shift;
- }
- return result;
+ return {intro,computed};
 }

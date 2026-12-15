@@ -1,4 +1,4 @@
-import {alignPhotos,analyzeSong,rhythmFadeSeconds} from './rhythm';
+import {alignPhotos,analyzeSong,fadeLength,type BeatCount} from './rhythm';
 import {MusicCuts} from './MusicCuts';
 import {loadSong,readCuts,remaining,type Song,type Cut} from './musicCuts';
 import {endingTransitions,readEndingTransition} from './endingTransition';
@@ -382,6 +382,16 @@ const playingVideo=phase==='photos'?photos[playIndex]?.kind==='video':playingCar
 const baseDurations=useMemo(()=>mode==='photo'?photos.map(p=>p.duration):photos.map(p=>p.kind==='video'?p.duration:Math.max(1,(musicSeconds-baseIntro-outro-photos.filter(x=>x.kind==='video').reduce((a,b)=>a+b.duration,0))/Math.max(1,photos.filter(x=>x.kind!=='video').length))),[photos,mode,musicSeconds,baseIntro,outro]);
 const videoLeads=useMemo(()=>photos.map((photo,index)=>pageTurnVideoLead(photo,index>0||baseIntro>0)),[photos,baseIntro]);
 const [syncRhythm,setSyncRhythm]=useState(false);
+const [beatCount,setBeatCount]=useState<BeatCount>(4);
+const rhythmFadeSeconds=fadeLength(beatCount);
+function changeRhythm(enabled:boolean,count:BeatCount){
+ stopMusic();
+ setPlaying(false);
+ setScrubbing(false);
+ setPreviewPosition(0);
+ setBeatCount(count);
+ setSyncRhythm(enabled);
+}
 const [analysis,setAnalysis]=useState<{key:string;data:Map<string,Awaited<ReturnType<typeof analyzeSong>>>;failed:boolean}>();
 const rhythmKey=syncRhythm?JSON.stringify([
  ...(bgm==='file'&&audioFile?[audioFile]:[]),...musicSwitches
@@ -405,32 +415,21 @@ useEffect(()=>{
 const analyzing=syncRhythm&&analysis?.key!==rhythmKey;
 const {intro,computed}=useMemo(()=>{
  if(!syncRhythm||analyzing||!analysis)return {intro:baseIntro,computed:baseDurations};
- const starts=[baseIntro];
- // Index zero is the opening. A boundary moves only between two flexible scenes.
- const fixed=new Set<number>();
- if(!baseIntro||openingClip?.kind==='video')fixed.add(1);
- photos.forEach((photo,index)=>{
-  starts.push(starts[index]+baseDurations[index]+videoLeads[index]);
-  if(photo.kind==='video'||photo.pauseBgm){
-   fixed.add(index+1);
-   fixed.add(index+2);
-  }
+ const scenes=photos.map((photo,index)=>{
+  const fixed=photo.kind==='video'||photo.pauseBgm===true;
+  const fade=photo.effect==='fade'||(photo.effect==='random'&&index%4===0);
+  return {duration:baseDurations[index],lead:videoLeads[index],fixed,midpoint:fade&&!fixed?rhythmFadeSeconds/2:0};
  });
  const tracks=musicSwitches.map(song=>{
   const index=song.anchor==='photo'?photos.findIndex(photo=>photo.id===song.photoId):-1;
-  if(index>=0)fixed.add(index+1);
-  return {start:index>=0?starts[index]:song.start,offset:song.offset,rhythm:analysis.data.get(song.url)};
- }).sort((a,b)=>a.start-b.start);
- const first={start:bgmStart,offset:bgmOffset,
-  rhythm:bgm==='file'&&audioFile?analysis.data.get(audioFile.url):undefined,
-  period:bgm==='gentle'?1.3:bgm==='bright'?0.85:undefined};
- const includeFirst=bgm!=='none'&&bgmStart<(tracks[0]?.start??Infinity);
- const [intro,...computed]=alignPhotos(
-  [baseIntro,...baseDurations],[0,...starts],includeFirst?[first,...tracks]:tracks,fixed,
-  photos.map((photo,index)=>photo.effect==='fade'||(photo.effect==='random'&&index%4===0)?rhythmFadeSeconds/2:0)
- );
- return {intro,computed};
-},[syncRhythm,analyzing,analysis,baseDurations,baseIntro,openingClip?.kind,photos,videoLeads,musicSwitches,bgm,bgmStart,bgmOffset,audioFile]);
+  return {start:song.start,page:index>=0?index:undefined,offset:song.offset,rhythm:analysis.data.get(song.url)};
+ });
+ const period=bgm==='gentle'?1.3:0.85;
+ const rhythm=bgm==='file'?audioFile&&analysis.data.get(audioFile.url):{period,downbeat:0,length:Infinity};
+ const first={start:bgmStart,offset:bgm==='file'?bgmOffset:0,rhythm:rhythm??undefined};
+ const includeFirst=bgm!=='none'&&!tracks.some(song=>song.page===undefined&&song.start<=bgmStart);
+ return alignPhotos(baseIntro,openingClip?.kind==='video',scenes,includeFirst?[first,...tracks]:tracks,beatCount);
+},[syncRhythm,beatCount,rhythmFadeSeconds,analyzing,analysis,baseDurations,baseIntro,openingClip?.kind,photos,videoLeads,musicSwitches,bgm,bgmStart,bgmOffset,audioFile]);
 const sceneDurations=useMemo(()=>computed.map((seconds,index)=>seconds+videoLeads[index]),[computed,videoLeads]);
 const sceneStarts=useMemo(()=>{
  const starts=[intro];
@@ -1060,7 +1059,7 @@ async function snapshotProject():Promise<StoredProject>{
   audioFile?getBlob(audioFile.url).then(blob=>({name:audioFile.name,seconds:audioFile.seconds,blob})):undefined,
   Promise.all([...musicSwitches,...cards].map(async m=>({id:m.id,blob:await getBlob(m.url)}))),
  ]);
- return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{syncRhythm,musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo}};
+ return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{syncRhythm,beatCount,musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo}};
 }
 async function saveProject(){
  if(musicLoading||draftBusy)return;setDraftBusy(true);setDraftInfo('保存中…');
@@ -1082,6 +1081,7 @@ function applyStoredProject(draft:StoredProject,targetId:string|null){
   photosRef.current.forEach(p=>URL.revokeObjectURL(p.url));setPhotos(next);setSelected(0);setUndoStack([]);setRedoStack([]);setPlaying(false);setPreviewPosition(0);setScrubbing(false);
   const v=draft.settings;
   setSyncRhythm(v.syncRhythm===true);
+  setBeatCount(v.beatCount===1?1:4);
   setOpeningDuration(typeof v.openingDuration==="number" && v.openingDuration>=1 && v.openingDuration<=30 ? v.openingDuration : 6);
   setTitle(v.title as string);setEnding(v.ending as string);setEndingTransition(readEndingTransition(v.endingTransition));setEndingStyle(v.endingStyle==='fuji_graduation'||v.endingStyle==='none'||v.endingStyle==='upload'?v.endingStyle:'message');setSticker(v.sticker as string);setCurtainColor((v.curtainColor as typeof curtainColor)||'red');setOpening((v.opening as typeof opening)||(v.theme==='theater'?'curtain':'fade'));setMode(v.mode as typeof mode);setMusicSeconds(v.musicSeconds as number);setDuration(v.duration as number);setAspect(v.aspect as typeof aspect);setBgm(v.bgm as typeof bgm);setVolume(v.volume as number);setBgmStart(Math.max(0,Number(v.bgmStart)||0));setBgmOffset(Math.max(0,Number(v.bgmOffset)||0));setPauseBgmDuringVideo(v.pauseBgmDuringVideo!==false);
   function restoreCard(side:CardSide):CardMedia|null{
@@ -1216,7 +1216,7 @@ async function eraseProject(targetId:string){
 async function copyProject(targetId:string){
  try{await duplicateProject(targetId,id());await refreshProjects();setDraftInfo('作品を複製しました')}catch{setDraftInfo('複製できませんでした')}
 }
-function newProject(){setSyncRhythm(false);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
+function newProject(){setSyncRhythm(false);setBeatCount(4);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
 
 async function makeMovie(){
  if(!photos.length||exporting)return;
@@ -1385,7 +1385,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </div>:null}
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
-<section className="sharedPreview"><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={analyzing&&!playing} onClick={startPreview}>{playing?'■ 停止':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
+<section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={analyzing&&!playing} onClick={startPreview}>{playing?'■ 停止':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')}>
 {playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
   <div className="underlayClip">{endingUnderlay?<img src={endingUnderlay} alt="" style={{transform:'scale('+(lastMainPhoto?.zoom??1)+') translate('+(lastMainPhoto?.offsetX??0)+'%,'+(lastMainPhoto?.offsetY??0)+'%)'}}/>:null}</div>
 </div>:null}
@@ -1523,16 +1523,21 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 )}
 <section className="musicBox"><h3>🎵 BGMを選ぶ</h3>
 <label className="inlineOption">
- <input type="checkbox" checked={syncRhythm} onChange={event=>{
-  if(playing)seekPreview(previewPosition);
-  setSyncRhythm(event.target.checked);
- }}/> オープニングから曲のリズムに合わせる
+ <input type="checkbox" checked={syncRhythm} onChange={event=>changeRhythm(event.target.checked,beatCount)}/> オープニングから曲のリズムに合わせる
 </label>
-{syncRhythm&&<p className="note" role="status">
- {analyzing?'曲のリズムを解析中…':analysis?.failed?'一部の曲を解析できませんでした。':
- bgm==='none'&&!musicSwitches.length?'BGMを選んでください。':
- 'オープニングから最初の写真へ、その後も写真同士の切り替えを曲に合わせます（前後最大0.55秒）。'}
-</p>}
+{syncRhythm&&<>
+ <label>写真の切り替え間隔
+  <select value={beatCount} onChange={event=>changeRhythm(true,event.target.value==='1'?1:4)}>
+   <option value="4">4拍ごと（4拍子の1小節）</option>
+   <option value="1">1拍ごと</option>
+  </select>
+ </label>
+ <p className="note" role="status">
+  {analyzing?'曲のリズムを解析中…':analysis?.failed?'拍を検出できない曲では元の表示時間を使います。':
+   bgm==='none'&&!musicSwitches.length?'BGMを選んでください。':
+   '写真は'+beatCount+'拍ごとに切り替わります。動画とBGMを止めるページは元の長さで再生します。'}
+ </p>
+</>}
 <label>音楽の種類<select value={bgm} onChange={e=>{stopMusic();setBgm(e.target.value as typeof bgm)}}>
 <option value="gentle">やさしい音色（試作用オリジナル音）</option>
 <option value="bright">明るい音色（試作用オリジナル音）</option>

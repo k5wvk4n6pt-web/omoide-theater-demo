@@ -246,11 +246,13 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    }
    else{const t=pos,index=clipIndex;const lead=videoLeads[index];const mediaTime=Math.max(0,t-lead);const d=o.durations[index]||5;const fraction=Math.min(1,t/d);const photo=o.photos[index];const effect=photo.effect==='random'?['fade','wipe','circle','blur'][index%4]:photo.effect;const scale=effect==='zoom'?1+.13*fraction:effect==='slide'?1.06:1;const shift=effect==='slide'?(0.05-0.1*fraction)*w:0;if(t<.85&&['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(effect)){if(index===0&&intro>0)paintOpening(ctx,w,h,intro);else if(index>0){const previousMedia=imgs[index-1]??(endingMedia.length&&index===o.photos.length-1?videos[index-1]:null);if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,o.photos[index-1]);}}ctx.save();ctx.globalAlpha=effect==='fade'?Math.min(1,t/(photo.kind==='video' ? 0.85 : o.rhythmFade??0.85)):1;
  if(effect==='page'&&index===0&&intro===0){ctx.translate(w,0);ctx.scale(Math.max(.01,Math.min(1,t/.65)),1);ctx.translate(-w,0)}
- const tr=Math.min(1,t/.85);
+ const synced=o.rhythmFade&&photo.kind!=='video';
+ const turnSeconds=synced?Math.min(PAGE_TURN_SECONDS,d*0.65):PAGE_TURN_SECONDS;
+ const tr=Math.min(1,t/(synced?Math.min(.85,d*.6):.85));
  const circleProgress=Math.min(1,t/Math.min(.85,d/2));
  const revealCircle=effect==='circle'&&(index>0||intro>0)&&circleProgress<1;
  if(effect==='wipe'||effect==='slideUp'||revealCircle||effect==='blinds'||effect==='mosaic'){ctx.beginPath();if(effect==='wipe')ctx.rect(0,0,w*tr,h);if(effect==='slideUp')ctx.rect(0,h*(1-tr),w,h*tr);if(revealCircle)ctx.arc(w/2,h/2,Math.hypot(w,h)/2*Math.max(.014,circleProgress),0,Math.PI*2);if(effect==='blinds')for(let j=0;j<8;j++)ctx.rect(j*w/8,0,w/8*tr,h);if(effect==='mosaic')for(let j=0;j<48;j++)if(tr>=((j*17)%48)/48)ctx.rect(j%8*w/8,Math.floor(j/8)*h/6,w/8+1,h/6+1);ctx.clip()}if(effect==='blur')ctx.filter='blur('+((1-tr)*16)+'px)';if(effect==='flash')ctx.globalAlpha=.25+.75*tr;
- if(effect==='heart'){const r=Math.max(.01,Math.min(1,t/.85));ctx.beginPath();const cx=w/2,cy=h/2;ctx.moveTo(cx,cy+h*.42*r);ctx.bezierCurveTo(cx-w*.9*r,cy-h*.12*r,cx-w*.45*r,cy-h*.62*r,cx,cy-h*.23*r);ctx.bezierCurveTo(cx+w*.45*r,cy-h*.62*r,cx+w*.9*r,cy-h*.12*r,cx,cy+h*.42*r);ctx.clip()}
+ if(effect==='heart'){const r=Math.max(.01,tr);ctx.beginPath();const cx=w/2,cy=h/2;ctx.moveTo(cx,cy+h*.42*r);ctx.bezierCurveTo(cx-w*.9*r,cy-h*.12*r,cx-w*.45*r,cy-h*.62*r,cx,cy-h*.23*r);ctx.bezierCurveTo(cx+w*.45*r,cy-h*.62*r,cx+w*.9*r,cy-h*.12*r,cx,cy+h*.42*r);ctx.clip()}
  if(effect==='curtain'){const progress=Math.max(0,Math.min(1,t/.8));ctx.beginPath();ctx.rect(w/2-w/2*progress,0,w*progress,h);ctx.clip()}
  // Clear the incoming scene's margins inside the transition mask before drawing media.
  ctx.save();
@@ -268,7 +270,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    const cue=photo.subtitles?.find(c=>t>=lead&&mediaTime>=c.start&&mediaTime<c.end);
    if(cue?.text){ctx.save();const fontSize=(photo.subtitleSize??22)*w/350;ctx.font='bold '+Math.round(fontSize)+'px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';const maxWidth=w*.9;const lines=cue.text.split('\\n');const lineHeight=fontSize*1.35;const y=h*.88-(lines.length-1)*lineHeight/2;ctx.lineJoin='round';ctx.lineWidth=Math.max(2,fontSize*.22);ctx.strokeStyle=photo.subtitleOutline??'#202020';ctx.fillStyle=photo.subtitleColor??'#ffffff';lines.forEach((line,i)=>{ctx.strokeText(line,w/2,y+i*lineHeight,maxWidth);ctx.fillText(line,w/2,y+i*lineHeight,maxWidth)});ctx.restore()}
    drawNameplate(ctx,w,h,photo.nameplate);
-   if(effect==='page'&&t<PAGE_TURN_SECONDS&&(index>0||intro>0)){const progress=Math.min(1,t/PAGE_TURN_SECONDS),turn=progress*progress*(3-2*progress),widthFactor=Math.max(.001,Math.cos(turn*Math.PI*.53));ctx.save();ctx.scale(widthFactor,1);ctx.globalAlpha=turn>.9?Math.max(0,(1-turn)/.1):1;if(index===0){paintOpening(ctx,w,h,intro)}else{const previous=o.photos[index-1];
+   if(effect==='page'&&t<turnSeconds&&(index>0||intro>0)){const progress=Math.min(1,t/turnSeconds),turn=progress*progress*(3-2*progress),widthFactor=Math.max(.001,Math.cos(turn*Math.PI*.53));ctx.save();ctx.scale(widthFactor,1);ctx.globalAlpha=turn>.9?Math.max(0,(1-turn)/.1):1;if(index===0){paintOpening(ctx,w,h,intro)}else{const previous=o.photos[index-1];
     ctx.fillStyle='#251b2d';
     ctx.fillRect(0,0,w,h);
     const previousMedia=imgs[index-1]??videos[index-1];if(previousMedia)drawPageMedia(ctx,previousMedia,w,h,previous);drawNameplate(ctx,w,h,previous.nameplate);if(previous.caption){ctx.fillStyle=previous.captionColor??'#fff';ctx.font=(previous.captionWeight??700)+' '+Math.round((previous.captionSize??22)*w/350)+'px sans-serif';ctx.textAlign='center';ctx.fillText(previous.caption,w*(previous.captionX??50)/100,h*(previous.captionY??83)/100,w*.85)}}ctx.restore()}
