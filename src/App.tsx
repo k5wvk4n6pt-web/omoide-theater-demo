@@ -379,6 +379,7 @@ useEffect(()=>()=>{if(exportUrl.current)URL.revokeObjectURL(exportUrl.current)},
 useEffect(()=>{void refreshProjects().catch(()=>setDraftInfo('保存作品を読み取れませんでした'))},[]);
 useEffect(()=>()=>{Object.values(thumbRef.current).forEach(url=>URL.revokeObjectURL(url))},[]);
 const photosRef=useRef<Photo[]>([]);
+const photoStrip=useRef<HTMLDivElement>(null);
 useEffect(()=>{photosRef.current=photos},[photos]);
 useEffect(()=>()=>{photosRef.current.forEach(p=>URL.revokeObjectURL(p.url))},[]);
 useEffect(()=>()=>{if(audioFile)URL.revokeObjectURL(audioFile.url)},[audioFile?.url]);
@@ -590,6 +591,16 @@ function cardPicker(side:CardSide,media:CardMedia|null){
  </label>{media?<p className="note">{media.name}（{media.duration.toFixed(1)}秒）</p>:null}
  {cardError?<p className="musicError" role="alert">{cardError}</p>:null}</>;
 }
+function prependDirectMedia(items:Photo[]){
+ const previous=photosRef.current;
+ if(previous.length)setUndoStack(stack=>[...stack.slice(-19),previous]);
+ setRedoStack([]);
+ setPhotos(current=>[...items,...current]);
+ selectPreviewScene(0);
+ setEditPage('main');
+ setStep('edit');
+ if(photoStrip.current)photoStrip.current.scrollLeft=0;
+}
 async function addPhotos(files:FileList|null){
  if(!files?.length||importing)return;
  const chosenFiles=Array.from(files);
@@ -612,14 +623,8 @@ async function addPhotos(files:FileList|null){
    const seconds=video?await readVideoDuration(url):defaultPhotoDuration;
    return {id:id(),kind:video?'video':'image',name:file.name,url,duration:seconds,sourceDuration:video?seconds:undefined,trimStart:0,keepAudio:video,effect:'fade'};
   }));
-  stopMusic();
-  setPlaying(false);
-  setPhase('intro');
-  setSelected(photosRef.current.length);
-  setPhotos(previous=>[...previous,...items]);
-  setEditPage('main');
-  setStep('edit');
-  setImportNotice(items.length+'件追加しました。'+(selectedFiles.length<chosenFiles.length?' 対応していないファイルは追加できませんでした。':''));
+  prependDirectMedia(items);
+  setImportNotice(items.length+'件を本編の先頭に追加しました。'+(selectedFiles.length<chosenFiles.length?' 対応していないファイルは追加できませんでした。':''));
  } catch {
   urls.forEach(url=>URL.revokeObjectURL(url));
   setImportNotice('写真・動画を読み込めませんでした。ファイルを選び直してください。');
@@ -660,15 +665,12 @@ async function prepareVoiceMix(){
 function addVoiceMix(){
  if(!mixResult||importing||draftBusy)return;
  const {blob,extension,duration}=mixResult;
- setPlaying(false);stopMusic();
- setSelected(photosRef.current.length);
- setPhotos(previous=>[...previous,{
+ prependDirectMedia([{
   id:id(),kind:'video',name:'音声合成.'+extension,url:URL.createObjectURL(blob),
   duration,sourceDuration:duration,trimStart:0,keepAudio:true,effect:'fade',
  }]);
- setScrubbing(false);setPreviewPosition(0);setEditPage('main');
  setMixVideos([]);setMixImage(null);setMixResult(null);setMixOpen(false);
- setImportNotice('音声と画像を合成し、本編に追加しました。');
+ setImportNotice('音声と画像を合成し、本編の先頭に追加しました。');
 }
 function importSelectedMedia(event:ChangeEvent<HTMLInputElement>){
  const input=event.currentTarget;
@@ -1515,7 +1517,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </label>
 </div>:null}
 {playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
-{editPage==='main'?<><h3>写真の並び順</h3><div className="strip">{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え"><button disabled={selected===0} onClick={()=>move(selected,-1)}>← 前へ</button><button disabled={selected===photos.length-1} onClick={()=>move(selected,1)}>後ろへ →</button>{submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{current&&<div className="editor">
+{editPage==='main'?<><h3>写真の並び順</h3><div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え"><button disabled={selected===0} onClick={()=>move(selected,-1)}>← 前へ</button><button disabled={selected===photos.length-1} onClick={()=>move(selected,1)}>後ろへ →</button>{submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{current&&<div className="editor">
 {current.kind!=='video'?<h3>選択中の写真：{selected+1}番目</h3>:null}
 
 {trimming?<div className="photoToolPanel videoTrim">
