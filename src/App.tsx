@@ -724,7 +724,32 @@ function restorePhotoList(next:Photo[]){
  setSelected(index=>Math.max(0,Math.min(index,next.length-1)));
  setSceneKey(key=>key+1);
 }
-function move(i:number,offset:number){const to=i+offset;if(to<0||to>=photos.length)return;setPhotos(p=>{const next=[...p];[next[i],next[to]]=[next[to],next[i]];return next});setSelected(to)}
+const pendingMove=useRef(false);
+function moveSelected(to:number){
+ if(to<0||to>=photos.length||to===selected)return;
+ const next=[...photos];
+ const [item]=next.splice(selected,1);
+ next.splice(to,0,item);
+ setUndoStack(stack=>[...stack.slice(-19),photos]);
+ setRedoStack([]);
+ pendingMove.current=true;
+ setPhotos(next);
+ selectPreviewScene(to);
+}
+useEffect(()=>{
+ if(!pendingMove.current)return;
+ // Durations and transition leads depend on the new order.
+ setPreviewPosition(sceneStarts[selected]);
+ const strip=photoStrip.current;
+ const thumb=strip?.children[selected];
+ if(strip&&thumb){
+  const bounds=strip.getBoundingClientRect();
+  const target=thumb.getBoundingClientRect();
+  if(target.left<bounds.left)strip.scrollLeft+=target.left-bounds.left;
+  else if(target.right>bounds.right)strip.scrollLeft+=target.right-bounds.right;
+ }
+ pendingMove.current=false;
+},[sceneStarts,selected]);
 const toneGesture=useRef<'idle'|'start'|'editing'>('idle');
 function endToneGesture(){toneGesture.current='idle'}
 function update(i:number,patch:Partial<Photo>,record=true){setPhotos(p=>{
@@ -1592,7 +1617,12 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </label>
 </div>:null}
 {playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
-{editPage==='main'?<><h3>写真の並び順</h3><div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え"><button disabled={selected===0} onClick={()=>move(selected,-1)}>← 前へ</button><button disabled={selected===photos.length-1} onClick={()=>move(selected,1)}>後ろへ →</button>{submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{current&&<div className="editor">
+{editPage==='main'?<><h3>写真の並び順</h3><div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え">
+ <button disabled={selected===0} onClick={()=>moveSelected(0)}>最初へ</button>
+ <button disabled={selected===0} onClick={()=>moveSelected(selected-1)}>← 前へ</button>
+ <button disabled={selected===photos.length-1} onClick={()=>moveSelected(selected+1)}>後ろへ →</button>
+ <button disabled={selected===photos.length-1} onClick={()=>moveSelected(photos.length-1)}>最後へ</button>
+ {submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{current&&<div className="editor">
 {current.kind!=='video'?<h3>選択中の写真：{selected+1}番目</h3>:null}
 
 {trimming?<div className="photoToolPanel videoTrim">
