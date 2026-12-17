@@ -2,7 +2,7 @@ import type {StoredProject} from './draftStore';
 
 const endpoint = 'https://omoide-theater-share.th-1043.chatgpt.site/project';
 const signature = 'OMOIDE1\n';
-const limit = 80 * 1024 * 1024;
+const limit = 500 * 1024 * 1024;
 const manifestLimit = 2 * 1024 * 1024;
 const tokenPattern = /^[0-9a-f]{64}$/;
 
@@ -43,7 +43,7 @@ export function encodeProject(project: StoredProject): Blob {
  const manifest = new Blob([JSON.stringify(header)]);
  if (manifest.size > manifestLimit) throw Error('編集設定の容量が大きすぎます。');
  const blob = new Blob([signature, String(manifest.size).padStart(8, '0'), manifest, ...parts], {type: 'application/octet-stream'});
- if (blob.size > limit) throw Error('共有できる作品の容量は80 MBまでです。写真や動画の容量を減らしてください。');
+ if (blob.size > limit) throw Error('共有できる作品の容量は500 MBまでです。写真や動画の容量を減らしてください。');
  return blob;
 }
 
@@ -241,12 +241,36 @@ async function downloadProject(token:string,signal?:AbortSignal,progress?:Progre
  return {etag,blob:new Blob(parts)};
 }
 
+async function uploadArchive(token: string, headers: Headers, body: Blob) {
+ const chunkSize = 16 * 1024 * 1024;
+ const put = (data: Blob, query = '') => requestProject(token, {method:'PUT',headers,body:data}, query);
+ if (body.size <= chunkSize) return put(body);
+ const start = await put(new Blob(['1']), '/upload?upload=start&size='+body.size);
+
+ const {id,uploadId} = await start.json();
+ const session = '&'+new URLSearchParams({id,uploadId,size:String(body.size)});
+ const parts = [];
+ let finished = false;
+ try {
+  for (let offset=0; offset<body.size; offset+=chunkSize) {
+   const response = await put(body.slice(offset,offset+chunkSize),'/upload?upload=part'+session+'&part='+(parts.length+1));
+
+   parts.push(await response.json());
+  }
+  const result = await put(new Blob([JSON.stringify(parts)]),'/upload?upload=finish'+session);
+  finished = !!result;
+  return result;
+ } finally {
+  if (!finished) await put(new Blob(['1']),'/upload?upload=abort'+session).catch(()=>{});
+ }
+}
+
 export async function saveSharedProject(token: string, etag: string | null, project: StoredProject) {
  const body = encodeProject(project);
  const headers = new Headers({'Content-Type': 'application/octet-stream'});
  if (etag) headers.set('If-Match', etag);
  else headers.set('If-None-Match', '*');
- const saved=revision(await requestProject(token, {method: 'PUT', headers, body}));
+ const saved=revision(await uploadArchive(token, headers, body));
  await remember(token,body,saved);
  return saved;
 }
