@@ -158,6 +158,7 @@ const [draftInfo,setDraftInfo]=useState('');
 const [draftBusy,setDraftBusy]=useState(false);
 const [projects,setProjects]=useState<ProjectSummary[]>([]);
 const [projectId,setProjectId]=useState<string|null>(null);
+const snapshotBlobs=useRef(new Map<string,Blob>());
 const [shared,setShared]=useState<{token:string;etag:string}|null>(null);
 const [shareNotice,setShareNotice]=useState('');
 const [shareConflict,setShareConflict]=useState(false);
@@ -1104,10 +1105,18 @@ function scheduleMusic(position:number){
  }
 }
 async function snapshotProject():Promise<StoredProject>{
+ const nextBlobs=new Map<string,Blob>();
  const getBlob=async (url:string)=>{
+  const existing=snapshotBlobs.current.get(url);
+  if(existing){
+   nextBlobs.set(url,existing);
+   return existing;
+  }
   const response=await fetch(url);
   if(!response.ok)throw Error('素材を読み込めませんでした。');
-  return response.blob();
+  const blob=await response.blob();
+  if(url.startsWith('blob:'))nextBlobs.set(url,blob);
+  return blob;
  };
  // The archive already supports named extra files, including when submissions are appended.
  const cards=([openingMedia,endingMedia]).filter((media):media is CardMedia=>media!==null);
@@ -1116,6 +1125,7 @@ async function snapshotProject():Promise<StoredProject>{
   audioFile?getBlob(audioFile.url).then(blob=>({name:audioFile.name,seconds:audioFile.seconds,blob})):undefined,
   Promise.all([...musicSwitches,...cards].map(async m=>({id:m.id,blob:await getBlob(m.url)}))),
  ]);
+ snapshotBlobs.current=nextBlobs;
  return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{syncRhythm,photoBeats:beatCount,musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo,videoFade}};
 }
 async function saveProject(){
@@ -1130,10 +1140,16 @@ async function saveProject(){
 }
 function applyStoredProject(draft:StoredProject,targetId:string|null){
  stopMusic();
+ snapshotBlobs.current.clear();
+ function restoreUrl(blob:Blob){
+  const url=URL.createObjectURL(blob);
+  snapshotBlobs.current.set(url,blob);
+  return url;
+ }
   const next=draft.photos.map(p=>{
    const {frame: _frame,decoration: _decoration,...meta}=p.meta as Partial<Photo>&{frame?:string;decoration?:string};
    const isVideo=p.blob.type.startsWith('video/') || /\.(mov|mp4|m4v|webm)$/i.test(meta.name ?? '');
-   return {...meta, effect:meta.effect==='slideUp'||meta.effect==='flash'?'fade':meta.effect, kind:isVideo?'video':(meta.kind ?? 'image'), url:URL.createObjectURL(p.blob)} as Photo;
+   return {...meta, effect:meta.effect==='slideUp'||meta.effect==='flash'?'fade':meta.effect, kind:isVideo?'video':(meta.kind ?? 'image'), url:restoreUrl(p.blob)} as Photo;
   });
   photosRef.current.forEach(p=>URL.revokeObjectURL(p.url));setPhotos(next);setSelected(0);setUndoStack([]);setRedoStack([]);setPlaying(false);setPreviewPosition(0);setScrubbing(false);
   const v=draft.settings;
@@ -1147,12 +1163,12 @@ function applyStoredProject(draft:StoredProject,targetId:string|null){
    const file=draft.switchFiles?.find(item=>item.id===id);
    if(!file||!meta||typeof meta.name!=='string'||!Number.isFinite(meta.duration)||meta.duration<=0||
       (meta.kind!=='image'&&meta.kind!=='video'))return null;
-   return {id,name:meta.name,kind:meta.kind,duration:meta.duration,url:URL.createObjectURL(file.blob),effect:'none'};
+   return {id,name:meta.name,kind:meta.kind,duration:meta.duration,url:restoreUrl(file.blob),effect:'none'};
   }
   openingRequest.current++;endingRequest.current++;
   setOpeningMedia(restoreCard('opening'));setEndingMedia(restoreCard('ending'));setCardError('');
-  setMusicSwitches((Array.isArray(v.musicSwitches)?v.musicSwitches:[]).map((m:MusicSwitch)=>{const item=draft.switchFiles?.find(x=>x.id===m.id);return {...m,cuts:readCuts(m.cuts,m.seconds),url:item?URL.createObjectURL(item.blob):''}}).filter((m:MusicSwitch)=>m.url));
-  if(draft.audio){setAudioFile({cuts:readCuts(v.musicCuts,draft.audio.seconds),name:draft.audio.name,seconds:draft.audio.seconds,url:URL.createObjectURL(draft.audio.blob)})}else setAudioFile(null);
+  setMusicSwitches((Array.isArray(v.musicSwitches)?v.musicSwitches:[]).map((m:MusicSwitch)=>{const item=draft.switchFiles?.find(x=>x.id===m.id);return {...m,cuts:readCuts(m.cuts,m.seconds),url:item?restoreUrl(item.blob):''}}).filter((m:MusicSwitch)=>m.url));
+  if(draft.audio){setAudioFile({cuts:readCuts(v.musicCuts,draft.audio.seconds),name:draft.audio.name,seconds:draft.audio.seconds,url:restoreUrl(draft.audio.blob)})}else setAudioFile(null);
   setProjectId(targetId);setStep('edit');setImportNotice('');
 }
 async function restoreProject(targetId:string){

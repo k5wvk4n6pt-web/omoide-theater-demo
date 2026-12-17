@@ -195,25 +195,63 @@ async function mergeChanges(token:string,project:StoredProject,index:Response,si
  return {blob:new Blob(parts),etag};
 }
 
+// A blob is immutable. Only reuse offsets recorded for this exact saved revision.
+const origins = new WeakMap<Blob,{token:string;etag:string;offset:number}>();
+function mediaParts(project:StoredProject) {
+ const parts=project.photos.map(p=>p.blob);
+ if(project.audio)parts.push(project.audio.blob);
+ for(const file of project.switchFiles??[])parts.push(file.blob);
+ return parts;
+}
+
+function trackProject(token:string,etag:string,project:StoredProject,size:number) {
+ const parts=mediaParts(project);
+ let offset=size-parts.reduce((sum,blob)=>sum+blob.size,0);
+ for(const blob of parts){
+  origins.set(blob,{token,etag,offset});
+  offset+=blob.size;
+ }
+ return {project,etag};
+}
+
+function changedParts(token:string,etag:string,project:StoredProject,archive:Blob) {
+ const parts=mediaParts(project);
+ const headerSize=archive.size-parts.reduce((sum,blob)=>sum+blob.size,0);
+ const ranges=[[-1,headerSize]];
+ const inline=[archive.slice(0,headerSize)];
+ for(const blob of parts){
+  const source=origins.get(blob);
+  if(source?.token===token && source.etag===etag)ranges.push([source.offset,blob.size]);
+  else {
+   ranges.push([-1,blob.size]);
+   inline.push(blob);
+  }
+ }
+ const plan=new Blob([JSON.stringify(ranges)]);
+ const patch=new Blob([String(plan.size).padStart(8,'0'),plan,...inline]);
+ return patch.size<archive.size ? patch : archive;
+}
+
 export async function loadSharedProject(token:string,signal?:AbortSignal,progress?:Progress){
  const local=await localCopy(token);
  const cached=await local?.cache.match(local.key).catch(()=>undefined);
  const previous=cached?.headers.get('ETag');
  let project:StoredProject|undefined;
+ let cachedSize=0;
  if(cached&&previous){
-  try{project=await decodeProject(await cached.blob())}catch{await local?.cache.delete(local.key).catch(()=>{})}
+  try{const blob=await cached.blob();cachedSize=blob.size;project=await decodeProject(blob)}catch{await local?.cache.delete(local.key).catch(()=>{})}
  }
  let result;
  if(project&&previous){
   const index=await requestProject(token,{signal,headers:{'If-None-Match':previous}},'?index=1');
-  if(index.status===204&&revision(index)===previous)return {project,etag:previous};
+  if(index.status===204&&revision(index)===previous)return trackProject(token,previous,project,cachedSize);
   if(index.headers.get('Content-Type')?.includes('application/json')){
    result=await mergeChanges(token,project,index,signal,progress);
   }else result={blob:await index.blob(),etag:revision(index)};
  }else result=await downloadProject(token,signal,progress);
  const decoded=await decodeProject(result.blob);
  await remember(token,result.blob,result.etag);
- return {project:decoded,etag:result.etag};
+ return trackProject(token,result.etag,decoded,result.blob.size);
 }
 
 async function downloadProject(token:string,signal?:AbortSignal,progress?:Progress){
@@ -241,9 +279,9 @@ async function downloadProject(token:string,signal?:AbortSignal,progress?:Progre
  return {etag,blob:new Blob(parts)};
 }
 
-async function uploadArchive(token: string, headers: Headers, body: Blob) {
+async function uploadArchive(token: string, headers: Headers, body: Blob, path:string) {
  const chunkSize = 16 * 1024 * 1024;
- const put = (data: Blob, query = '') => requestProject(token, {method:'PUT',headers,body:data}, query);
+ const put = (data: Blob, query = '') => requestProject(token, {method:'PUT',headers,body:data}, path+query);
  if (body.size <= chunkSize) return put(body);
  const start = await put(new Blob(['1']), '/upload?upload=start&size='+body.size);
 
@@ -270,7 +308,9 @@ export async function saveSharedProject(token: string, etag: string | null, proj
  const headers = new Headers({'Content-Type': 'application/octet-stream'});
  if (etag) headers.set('If-Match', etag);
  else headers.set('If-None-Match', '*');
- const saved=revision(await uploadArchive(token, headers, body));
+ const upload=etag ? changedParts(token,etag,project,body) : body;
+ const saved=revision(await uploadArchive(token, headers, upload, upload===body?'':'/delta'));
+ trackProject(token,saved,project,body.size);
  await remember(token,body,saved);
  return saved;
 }
