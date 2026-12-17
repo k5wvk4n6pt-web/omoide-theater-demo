@@ -1,3 +1,4 @@
+import {toneFilter, adjustPixels, type MediaTone} from './mediaTone';
 import {videoBgmLevel,defaultVideoFade,type VideoFade} from './videoBgm';
 import {sceneFadeSeconds} from './rhythm';
 import {loadSong,type Cut} from './musicCuts';
@@ -28,15 +29,10 @@ import {nameplateArtwork,nameplateWidth,nameplateRatio,drawNameplateArtwork,draw
 import type {Nameplate} from './nameplate';
 import {prepareClip,type ClipFrame} from './exportClip';
 
-export type ExportPhoto={pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
+export type ExportPhoto=MediaTone&{pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
 export type ExportOptions={rhythmFade?:number;photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingDuration?:number;openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;musicCuts?:Cut[];voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{cuts?:Cut[];id:string;url:string;start:number;offset:number;volume:number;fade:number}[];pauseBgmDuringVideo?:boolean;videoFade?:VideoFade;onProgress:(p:number)=>void};
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function loadImage(url:string){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('写真を読み込めませんでした'));img.src=url})}
-function drawPageMedia(ctx: CanvasRenderingContext2D, media: HTMLImageElement | ClipFrame | ImageBitmap, w: number, h: number, photo: ExportPhoto, animationScale = 1, animationShift = 0) {
- return drawImage(ctx, media, w, h, animationScale * (photo.zoom ?? 1),
-  animationShift + (photo.offsetX ?? 0) / 100 * w,
-  (photo.offsetY ?? 0) / 100 * h);
-}
 function drawImage(ctx:CanvasRenderingContext2D,img:HTMLImageElement|ClipFrame|ImageBitmap,w:number,h:number,scale:number,shift:number,offsetY=0,cover=false){const iw=img instanceof HTMLVideoElement?img.videoWidth:img instanceof HTMLImageElement?img.naturalWidth:img.width,ih=img instanceof HTMLVideoElement?img.videoHeight:img instanceof HTMLImageElement?img.naturalHeight:img.height;if(!iw||!ih)return false;const ratio=(cover?Math.max:Math.min)(w/iw,h/ih);const dw=iw*ratio*scale,dh=ih*ratio*scale;ctx.drawImage(img,(w-dw)/2+shift,(h-dh)/2+offsetY,dw,dh);return true}
 function drawSticker(ctx:CanvasRenderingContext2D,w:number,h:number,sticker:string){
  ctx.save();
@@ -86,6 +82,33 @@ function startMovieRecorder(stream: MediaStream): MediaRecorder {
  throw Error('このブラウザでは動画の記録を開始できませんでした。別のブラウザでお試しください。');
 }
 export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:string}>{
+ let toneBuffer: CanvasRenderingContext2D | null = null;
+ function drawPageMedia(ctx: CanvasRenderingContext2D, media: HTMLImageElement | ClipFrame | ImageBitmap, w: number, h: number, photo: ExportPhoto, animationScale = 1, animationShift = 0) {
+  const draw = (target: CanvasRenderingContext2D) => drawImage(target, media, w, h,
+   animationScale * (photo.zoom ?? 1), animationShift + (photo.offsetX ?? 0) / 100 * w,
+   (photo.offsetY ?? 0) / 100 * h);
+  const filter = toneFilter(photo);
+  if (!filter) return draw(ctx);
+  if ('filter' in CanvasRenderingContext2D.prototype) {
+   ctx.save();
+   ctx.filter = ctx.filter === 'none' ? filter : filter + ' ' + ctx.filter;
+   try { return draw(ctx) } finally { ctx.restore() }
+  }
+  if (!toneBuffer) {
+   const buffer = document.createElement('canvas');
+   buffer.width = w;
+   buffer.height = h;
+   toneBuffer = buffer.getContext('2d', {willReadFrequently:true});
+   if (!toneBuffer) throw new Error('明るさ・コントラストの補正ができませんでした。');
+  }
+  toneBuffer.clearRect(0,0,w,h);
+  if (!draw(toneBuffer)) return false;
+  const frame = toneBuffer.getImageData(0,0,w,h);
+  adjustPixels(frame.data,photo);
+  toneBuffer.putImageData(frame,0,0);
+  ctx.drawImage(toneBuffer.canvas,0,0);
+  return true;
+ }
  const intro=o.opening==='none'||o.opening==='upload'?0:(o.openingDuration??6);
  const outro=o.endingStyle==='none'||o.endingStyle==='upload'?0:6;
  const openingMedia=o.opening==='upload'&&o.openingMedia?[{...o.openingMedia,sticker:'none'}]:[];

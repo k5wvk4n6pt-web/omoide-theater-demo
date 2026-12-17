@@ -1,3 +1,4 @@
+import {toneFilter, type MediaTone} from './mediaTone';
 import {defaultVideoFade, readVideoFade, videoBgmLevel} from './videoBgm';
 import {alignPhotos,analyzeSong,sceneFadeSeconds,fadeLength,readBeatCount,type BeatCount} from './rhythm';
 import {MusicCuts} from './MusicCuts';
@@ -22,7 +23,7 @@ const defaultPhotoDuration=3;
 
 type SubtitleCue={id:string;text:string;start:number;end:number};
 type MusicSwitch=Song & {id:string;start:number;anchor:'time'|'photo';photoId?:string;offset:number;volume:number;fade:number};
-type Photo={submitterName?:string;pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
+type Photo=MediaTone&{submitterName?:string;pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
 function NameplateText({plate}:{plate:Nameplate}){
  const canvas=useRef<HTMLCanvasElement>(null);
  const {text,color}=plate;
@@ -695,7 +696,11 @@ function restorePhotoList(next:Photo[]){
  setSceneKey(key=>key+1);
 }
 function move(i:number,offset:number){const to=i+offset;if(to<0||to>=photos.length)return;setPhotos(p=>{const next=[...p];[next[i],next[to]]=[next[to],next[i]];return next});setSelected(to)}
-function update(i:number,patch:Partial<Photo>){setPhotos(p=>{setUndoStack(stack=>[...stack.slice(-19),p]);setRedoStack([]);return p.map((v,j)=>j===i?{...v,...patch}:v)})}
+const toneGesture=useRef<'idle'|'start'|'editing'>('idle');
+function endToneGesture(){toneGesture.current='idle'}
+function update(i:number,patch:Partial<Photo>,record=true){setPhotos(p=>{
+ if(record){setUndoStack(stack=>[...stack.slice(-19),p]);setRedoStack([])}
+ return p.map((v,j)=>j===i?{...v,...patch}:v)})}
 function undo(){if(!undoStack.length)return;setRedoStack(x=>[...x,photos]);restorePhotoList(undoStack[undoStack.length-1]);setUndoStack(x=>x.slice(0,-1))}
 function redo(){if(!redoStack.length)return;setUndoStack(x=>[...x,photos]);restorePhotoList(redoStack[redoStack.length-1]);setRedoStack(x=>x.slice(0,-1))}
 function applyTransition(scope:typeof transitionScope,effect:Photo['effect']){
@@ -791,7 +796,7 @@ if(nextImage&&nextImage.kind!=='video'&&!previewLayers.some(layer=>layer.photo==
 function outgoingImage(src:string,photo:Photo,key?:string){
  const plate=photo.nameplate;
  return <div key={key} className="underlayClip" style={key?{position:'absolute',inset:0,zIndex:0,overflow:'hidden',pointerEvents:'none'}:undefined}>
-  <img src={src} alt="" style={{width:"100%",height:"100%",objectFit:"contain",
+  <img src={src} alt="" style={{filter:toneFilter(photo),width:"100%",height:"100%",objectFit:"contain",
    transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)',
    scale:photo.effect==='zoom'?1.13:photo.effect==='slide'?1.06:1,
    translate:photo.effect==='slide'?'-5% 0':undefined
@@ -1461,7 +1466,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {playing&&phase==='photos'&&playIndex===0&&((hasOpeningArtwork||openingClip?.kind==='video'&&lastVideoFrame)&&showTransitionUnderlay||intro>0&&transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
  {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:openingClip?.kind==='video'&&lastVideoFrame?<img src={lastVideoFrame} alt=""/>:hasOpeningArtwork?<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
 </div>:null}
-{playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
+{playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{filter:toneFilter(photos[playIndex-1]),transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
 {showOpening&&opening==='album'?<div className="albumCustomTitle"><span>{title}</span></div>:null}
 {playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&previousPhoto.kind==='video'&&previousImage?
  <div key={'under-'+sceneKey} className="transitionUnderlay">{outgoingImage(previousImage,previousPhoto)}</div>:null}
@@ -1473,14 +1478,14 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
   releaseClipContext();
   if(!musicPlaying)clearNowPlaying();
  }
-}} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
+}} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{filter:visibleCard?undefined:toneFilter(activePhoto),transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
 </div>
 {previewLayers.map(({photo,role})=>{
  if(role==='previous')return outgoingImage(photo.url,photo,photo.id);
  if(role==='next')return <div key={photo.id} className="scenePhoto" aria-hidden="true" style={{opacity:0,pointerEvents:'none'}}>
   <img src={photo.url} alt="" onLoad={event=>{void event.currentTarget.decode().catch(()=>{})}}/>
  </div>;
- return <div key={photo.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={photo.url} alt="選択中の写真" style={{transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)'}} /></div>;
+ return <div key={photo.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={photo.url} alt="選択中の写真" style={{filter:toneFilter(photo),transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)'}} /></div>;
 })}
 {!titleCardStill&&!visibleCard&&!activePhoto&&<span>上のボタンから写真や動画を追加できます</span>}
 {visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
@@ -1511,6 +1516,25 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 </div>:null}
 {audioInterrupted?<p className="note" role="status">一時停止しました。「音声を再開」で映像とBGMが続きから再生されます。</p>:null}
 {clipVolumeError?<p className="note" role="status">{clipVolumeError}</p>:null}
+{editPage==='main'&&current&&!playing&&!scrubbing&&
+ <details className="toneControls">
+  <summary>明るさ・コントラスト</summary>
+  {(['brightness','contrast'] as const).map(key=>
+   <label key={key}>
+    {key==='brightness'?'明るさ':'コントラスト'}
+    <input type="range" min="0" max="200" value={current[key]??100}
+     onPointerDown={()=>{toneGesture.current='start'}}
+     onPointerUp={endToneGesture} onPointerCancel={endToneGesture}
+     onLostPointerCapture={endToneGesture} onBlur={endToneGesture}
+     onChange={e=>{
+      update(selected,{[key]:e.currentTarget.valueAsNumber},toneGesture.current!=='editing');
+      if(toneGesture.current==='start')toneGesture.current='editing';
+     }}/>
+    <span>{current[key]??100}%</span>
+   </label>)}
+  <button type="button" disabled={!toneFilter(current)}
+   onClick={()=>update(selected,{brightness:100,contrast:100})}>補正をリセット</button>
+ </details>}
 {photos.length>0?<div className="previewTimeline">
  <label>再生位置 <span>{positionLabel(Math.min(previewPosition,total))} / {positionLabel(total)}</span>
   <input type="range" min={0} max={total} step="any" value={Math.min(previewPosition,total)} onChange={e=>seekPreview(Number(e.target.value))}/>
