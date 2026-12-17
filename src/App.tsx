@@ -15,7 +15,7 @@ import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
 import type {ProjectSummary,StoredProject} from './draftStore';
-import {loadSharedProject,newShareToken,saveSharedProject,shareTokenFromHash,SharedProjectConflict} from './sharedProject';
+import {PasswordRequired,unlockProject,loadSharedProject,newShareToken,saveSharedProject,shareTokenFromHash,SharedProjectConflict} from './sharedProject';
 type CardSide='opening'|'ending';
 type CardMedia={id:string;name:string;kind:'image'|'video';url:string;duration:number;effect:'none'};
 const cardFileId=(side:CardSide)=>'title-card:'+side;
@@ -142,6 +142,34 @@ function VideoThumbnail({url,name}:{url:string;name:string}){
   <span className="videoThumbPlay" aria-hidden="true">▶</span>
  </div>
 }
+function MoviePassword({token,onUnlock}:{token:string;onUnlock:()=>void}){
+ const [busy,setBusy]=useState(false);
+ const [error,setError]=useState('');
+ return <form onSubmit={async event=>{
+  event.preventDefault();
+  if(busy)return;
+  const input=event.currentTarget.elements.namedItem('password') as HTMLInputElement;
+  setBusy(true);
+  setError('');
+  try{
+   await unlockProject(token,input.value);
+   input.value='';
+   onUnlock();
+  }catch(e){
+   setError(e instanceof Error?e.message:'認証できませんでした。');
+   input.select();
+  }finally{setBusy(false)}
+ }}>
+  <label>共有作品のパスワード
+   <input type="password" name="password" autoComplete="current-password" autoCapitalize="none"
+    required maxLength={64} style={{width:'100%',fontSize:16,padding:12,boxSizing:'border-box'}}/>
+  </label>
+  <p className="note">同じブラウザでは30日間、入力を省略できます。</p>
+  {error&&<p role="alert">{error}</p>}
+  <button className="primary" type="submit" disabled={busy}>{busy?'確認中…':'認証する'}</button>
+ </form>;
+}
+
 export default function App(){
 const [photos,setPhotos]=useState<Photo[]>([]);
 const [importing,setImporting]=useState(false);
@@ -1207,6 +1235,7 @@ async function saveOnline(){
   window.history.replaceState(null,'',sharedLink(token));
   setShareNotice('共有作品を保存しました。');
  }catch(error){
+  if(error instanceof PasswordRequired&&shared)setLockedToken(shared.token);
   setShareConflict(error instanceof SharedProjectConflict);
   setShareNotice(error instanceof Error?error.message:'共有作品を保存できませんでした。');
  }finally{setDraftBusy(false)}
@@ -1219,7 +1248,10 @@ async function reloadShared(){
   applyStoredProject(project,projectId);
   setShared({...shared,etag});setShareConflict(false);
   setShareNotice('共有先の最新版を開きました。');
- }catch(error){setShareNotice(error instanceof Error?error.message:'共有作品を読み込めませんでした。')}
+ }catch(error){
+  if(error instanceof PasswordRequired)setLockedToken(shared.token);
+  setShareNotice(error instanceof Error?error.message:'共有作品を読み込めませんでした。');
+ }
  finally{setDraftBusy(false)}
 }
 async function copyShareLink(){
@@ -1233,6 +1265,7 @@ async function copyShareLink(){
  }
 }
 const [openingShare,setOpeningShare]=useState(()=>window.location.hash.startsWith('#share='));
+const [lockedToken,setLockedToken]=useState('');
 const [shareError,setShareError]=useState('');
 const [transfer,setTransfer]=useState({bytes:0,total:0});
 const [retryShare,setRetryShare]=useState(0);
@@ -1249,6 +1282,7 @@ useEffect(()=>{
   const token=shareTokenFromHash(window.location.hash);
   setOpeningShare(true);
   setShareError('');
+  setLockedToken('');
   setTransfer({bytes:0,total:0});
   if(!token){
    setDraftBusy(false);
@@ -1272,7 +1306,8 @@ useEffect(()=>{
    setOpeningShare(false);
    window.scrollTo(0,0);
   }).catch(error=>{
-   if(!signal.aborted)setShareError(error instanceof Error?error.message:'共有作品を読み込めませんでした。');
+   if(!signal.aborted&&error instanceof PasswordRequired)setLockedToken(token);
+   else if(!signal.aborted)setShareError(error instanceof Error?error.message:'共有作品を読み込めませんでした。');
   }).finally(()=>{if(!signal.aborted)setDraftBusy(false)});
  }
  openLink();
@@ -1410,7 +1445,7 @@ if(openingShare){
   <header className="graduationEditorHeader"><img src={editorTitle} alt="卒園ムービー"/></header>
   <section className="panel">
    <h2>ムービーを作成</h2>
-   {shareError?<div role="alert">
+   {lockedToken?<MoviePassword key={lockedToken} token={lockedToken} onUnlock={()=>setRetryShare(n=>n+1)}/>:shareError?<div role="alert">
     <p>{shareError}</p>
     <button className="primary" onClick={()=>setRetryShare(n=>n+1)}>もう一度読み込む</button>
     <button onClick={()=>{leaveSharedProject();setOpeningShare(false);setStep('home')}}>ホームに戻る</button>
@@ -1611,7 +1646,11 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {shared?<div className="shareBox">
  <label>共有リンク<input ref={shareLinkField} type="text" value={sharedLink(shared.token)} readOnly onFocus={e=>e.currentTarget.select()}/></label>
  <div className="actions"><button onClick={copyShareLink}>共有リンクをコピー</button><button disabled={draftBusy||importing||musicLoading} onClick={reloadShared}>共有先の最新版を開く</button></div>
- <p className="note">リンクを知っている人は、写真や動画を見て作品を編集できます。</p>
+ {lockedToken===shared.token&&<MoviePassword token={shared.token} onUnlock={()=>{
+  setLockedToken('');
+  setShareNotice('認証しました。もう一度操作してください。');
+ }}/>}
+ <p className="note">共有リンクを開いた人は、認証が必要な場合はパスワードを入力して、作品を閲覧・編集できます。</p>
  <div className="actions">
   <a className="downloadLink" target="_blank" rel="noreferrer" href={submissionSite+'manage#project='+shared.token}>きく組の提出データを追加</a>
  </div>

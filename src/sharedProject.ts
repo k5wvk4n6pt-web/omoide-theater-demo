@@ -104,14 +104,39 @@ function revision(response: Response) {
  return etag.replace(/^W\/(?="[a-f0-9]{32}"$)/,'');
 }
 
+export class PasswordRequired extends Error {}
+const sessions = new Map<string,string>();
+
+async function sessionKey(token:string) {
+ return 'movie-session:'+await hash(new TextEncoder().encode(token).buffer);
+}
+
+export async function unlockProject(token:string,password:string) {
+ const response=await requestProject(token,{method:'POST',body:password},'/unlock');
+ const {session}=await response.json();
+ if(typeof session!=='string')throw Error('認証できませんでした。');
+ const key=await sessionKey(token);
+ sessions.set(key,session);
+ try { localStorage.setItem(key,session) } catch { /* Keep it for this tab only. */ }
+}
+
 async function requestProject(token: string, options: RequestInit = {}, query = '') {
  const headers = new Headers(options.headers);
  headers.set('Authorization', 'Bearer ' + token);
+ const key=await sessionKey(token);
+ let session=sessions.get(key);
+ try { session=localStorage.getItem(key) || session } catch { /* Storage unavailable. */ }
+ if(session && query!=='/unlock')headers.set('X-Movie-Session',session);
  let response: Response;
  try {
   response = await fetch(endpoint + query, {...options, headers, cache: 'no-store', redirect: 'error'});
  } catch {
   throw Error('共有先に接続できませんでした。通信状態を確認して、もう一度お試しください。');
+ }
+ if (response.status===401) {
+  sessions.delete(key);
+  try { if(localStorage.getItem(key)===session)localStorage.removeItem(key) } catch { /* Storage unavailable. */ }
+  throw new PasswordRequired(query==='/unlock'?'パスワードが違います。':'共有作品のパスワードを入力してください。');
  }
  if (response.status === 412) throw new SharedProjectConflict('別の人が先に保存しました。編集中の内容はこの画面に残っています。');
  if (!response.ok) {
