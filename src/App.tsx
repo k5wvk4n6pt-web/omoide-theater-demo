@@ -750,6 +750,16 @@ function restorePhotoList(next:Photo[]){
  setSelected(index=>Math.max(0,Math.min(index,next.length-1)));
  setSceneKey(key=>key+1);
 }
+function revealThumbnail(index:number){
+ const strip=photoStrip.current;
+ const thumb=strip?.children[index];
+ if(strip&&thumb){
+  const bounds=strip.getBoundingClientRect();
+  const target=thumb.getBoundingClientRect();
+  if(target.left<bounds.left)strip.scrollLeft+=target.left-bounds.left;
+  else if(target.right>bounds.right)strip.scrollLeft+=target.right-bounds.right;
+ }
+}
 const pendingMove=useRef(false);
 function moveSelected(to:number){
  if(to<0||to>=photos.length||to===selected)return;
@@ -766,14 +776,7 @@ useEffect(()=>{
  if(!pendingMove.current)return;
  // Durations and transition leads depend on the new order.
  setPreviewPosition(sceneStarts[selected]);
- const strip=photoStrip.current;
- const thumb=strip?.children[selected];
- if(strip&&thumb){
-  const bounds=strip.getBoundingClientRect();
-  const target=thumb.getBoundingClientRect();
-  if(target.left<bounds.left)strip.scrollLeft+=target.left-bounds.left;
-  else if(target.right>bounds.right)strip.scrollLeft+=target.right-bounds.right;
- }
+ revealThumbnail(selected);
  pendingMove.current=false;
 },[sceneStarts,selected]);
 const toneGesture=useRef<'idle'|'start'|'editing'>('idle');
@@ -840,6 +843,17 @@ function previewTrim(){
  }catch{setTrimPreviewError('選んだ範囲を再生できませんでした。');}
 }
 const scrubScene=!playing&&scrubbing&&photos.length?previewSceneAt(Math.min(previewPosition,total)):null;
+const previewIndex=playing&&phase==='photos'?playIndex:
+ scrubScene?.phase==='photos'?scrubScene.index:null;
+useLayoutEffect(()=>{
+ if(editPage!=='main'||previewIndex===null)return;
+ if(previewIndex!==selected){
+  setSelected(previewIndex);
+  setTransitionScope('one');
+  setTransitionNotice('');
+ }
+ revealThumbnail(previewIndex);
+},[editPage,previewIndex,selected]);
 const openingStill=!playing&&(scrubScene?scrubScene.phase==='intro':editPage==='opening');
 const endingStill=!playing&&(scrubScene?scrubScene.phase==='outro':editPage==='ending');
 const titleCardStill=openingStill||endingStill;
@@ -1641,7 +1655,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </label>
 </div>:null}
 {playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
-{editPage==='main'?<><h3>写真の並び順</h3><div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え">
+{editPage==='main'?<><h3>写真の並び順</h3><div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} aria-current={selected===i?'true':undefined} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え">
  <button disabled={selected===0} onClick={()=>moveSelected(0)}>最初へ</button>
  <button disabled={selected===0} onClick={()=>moveSelected(selected-1)}>← 前へ</button>
  <button disabled={selected===photos.length-1} onClick={()=>moveSelected(selected+1)}>後ろへ →</button>
