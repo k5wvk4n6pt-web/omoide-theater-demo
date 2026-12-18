@@ -6,9 +6,9 @@ import {loadSong,readCuts,remaining,type Song,type Cut} from './musicCuts';
 import {endingTransitions,readEndingTransition} from './endingTransition';
 import type {EndingTransition} from './endingTransition';
 import {pageTurnVideoLead} from './pageTurn';
-import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateCanvasWidth,nameplateCanvasHeight,pinkNameplateClip,drawNameplateText} from './nameplate';
+import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateCanvasWidth,nameplateCanvasHeight,pinkNameplateClip,drawNameplateArtwork,drawNameplateText} from './nameplate';
 import type {Nameplate} from './nameplate';
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
 import {clipGainValue,MAX_CLIP_VOLUME} from './audioVolume';
 import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
@@ -24,16 +24,38 @@ const defaultPhotoDuration=3;
 type SubtitleCue={id:string;text:string;start:number;end:number};
 type MusicSwitch=Song & {id:string;start:number;anchor:'time'|'photo';photoId?:string;offset:number;volume:number;fade:number};
 type Photo=MediaTone&{submitterName?:string;pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
-function NameplateText({plate}:{plate:Nameplate}){
+function useNameplateImage(color:Nameplate['color'],needed:boolean){
+ const [decoded,setDecoded]=useState<HTMLImageElement|null>();
+ useEffect(()=>{
+  if(!needed)return;
+  let active=true;
+  const image=new Image();
+  image.src=nameplateArtwork[color];
+  // Let the visible image retry a failed request without blocking playback.
+  image.decode().then(()=>{
+   if(active)setDecoded(image);
+  },()=>{
+   if(active)setDecoded(null);
+  });
+  return ()=>{active=false};
+ },[color,needed]);
+ return needed?decoded:null;
+}
+
+function PreviewNameplate({plate,image}:{plate:Nameplate;image?:HTMLImageElement|null}){
  const canvas=useRef<HTMLCanvasElement>(null);
  const {text,color}=plate;
- useEffect(()=>{
+ useLayoutEffect(()=>{
   const ctx=canvas.current?.getContext('2d');
   if(!ctx)return;
   ctx.clearRect(0,0,nameplateCanvasWidth,nameplateCanvasHeight);
+  if(image)drawNameplateArtwork(ctx,image,color,0,0,nameplateCanvasWidth,nameplateCanvasHeight);
   drawNameplateText(ctx,{text,color},0,0,nameplateCanvasWidth,nameplateCanvasHeight);
- },[text,color]);
- return <canvas ref={canvas} width={nameplateCanvasWidth} height={nameplateCanvasHeight} role="img" aria-label={text}/>;
+ },[text,color,image]);
+ return <>
+  {image===null&&<img src={nameplateArtwork[color]} alt="" style={color==='pink'?{clipPath:pinkNameplateClip}:undefined}/>}
+  <canvas ref={canvas} width={nameplateCanvasWidth} height={nameplateCanvasHeight} role="img" aria-label={text}/>
+ </>;
 }
 const id=()=>Math.random().toString(36).slice(2);
 function VoiceTrimEditor({clip,disabled,onChange}:{clip:VoiceMixClip;disabled:boolean;onChange:(clip:VoiceMixClip)=>void}){
@@ -172,6 +194,10 @@ function MoviePassword({token,onUnlock}:{token:string;onUnlock:()=>void}){
 
 export default function App(){
 const [photos,setPhotos]=useState<Photo[]>([]);
+const pink=useNameplateImage('pink',photos.some(photo=>photo.nameplate?.color==='pink'));
+const blue=useNameplateImage('blue',photos.some(photo=>photo.nameplate?.color==='blue'));
+const plateImages={pink,blue};
+const preparingPlates=pink===undefined||blue===undefined;
 const [importing,setImporting]=useState(false);
 const [mixOpen,setMixOpen]=useState(false);
 const [mixVideos,setMixVideos]=useState<VoiceMixClip[]>([]);
@@ -856,8 +882,7 @@ function outgoingImage(src:string,photo:Photo,key?:string){
    translate:photo.effect==='slide'?'-5% 0':undefined
   }}/>
   {plate&&<div className="photoNameplate" style={{left:plate.x+'%',top:plate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio}}>
-   <img src={nameplateArtwork[plate.color]} alt="" style={plate.color==='pink'?{clipPath:pinkNameplateClip}:undefined}/>
-   <NameplateText plate={plate}/>
+   <PreviewNameplate plate={plate} image={plateImages[plate.color]}/>
   </div>}
  </div>;
 }
@@ -1535,7 +1560,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </div>:null}
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
-<section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={analyzing&&!playing} onClick={startPreview}>{playing?'■ 停止':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
+<section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={(analyzing||preparingPlates)&&!playing} onClick={startPreview}>{playing?'■ 停止':preparingPlates?'準備中…':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
 {playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
   {previousImage&&outgoingImage(previousImage,lastMainPhoto)}
 </div>:null}
@@ -1580,8 +1605,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {visibleNameplate?<div key={sceneKey} className={'photoNameplate'+(!playing&&!scrubbing&&editPage==='main'&&editTool==='nameplate'?' movable':'')}
  onPointerDown={e=>{if(!scrubbing&&editPage==='main'&&editTool==='nameplate')beginDrag(e,'nameplate')}}
  onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} style={{animation:playing&&transitionEffect==='fade'?'trCross var(--fade-seconds) linear var(--fade-delay) both':undefined,left:visibleNameplate.x+'%',top:visibleNameplate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio}}>
- <img src={nameplateArtwork[visibleNameplate.color]} alt="" style={visibleNameplate.color==='pink'?{clipPath:pinkNameplateClip}:undefined}/>
- <NameplateText plate={visibleNameplate}/>
+ <PreviewNameplate plate={visibleNameplate} image={plateImages[visibleNameplate.color]}/>
 </div>:null}
 {showOpening && opening==='fuji_graduation' ? <img className="openingTitleArtwork" src={graduationArtwork} alt="令和9年 卒園式 思い出アルバム"/> : null}
 {showOpening&&opening!=='curtain'&&opening!=='album'&&opening!=='fuji_graduation'&&opening!=='none'&&opening!=='upload'?<div key={'opening-'+sceneKey} className={'openingOverlay opening-'+opening}>{(['gold_light','floral_wedding','sakura_tunnel','balloon_party','starry_story','retro_cinema'].includes(opening))?<><div className="openingPhotoBackground" style={{backgroundImage:`url(${import.meta.env.BASE_URL}${opening}.png)`}}/><div className={"openingPhotoParticles"+(opening==='sakura_tunnel'?" sakuraPetalParticles":"")} aria-hidden="true">{Array.from({length:14},(_,i)=><span key={i} style={{left:(i*37%97)+'%',top:(i*23%91)+'%',animationDelay:-(i*.43)+'s'}}>{opening==='sakura_tunnel'?' ':opening==='balloon_party'?'🎈':opening==='floral_wedding'?'✿':opening==='retro_cinema'?'✦':opening==='starry_story'?'✧':'✦'}</span>)}</div></>:null}{opening==='countdown'?(!openingStill||!title.trim())&&<div className="countdownDial" aria-label="3、2、1とカウントダウン"><span className="countdownNumber countdownThree">3</span><span className="countdownNumber countdownTwo">2</span><span className="countdownNumber countdownOne">1</span><span className="countdownSweep"/></div>:<div className="openingOrnaments" aria-hidden="true">{opening==='sparkle'?'✦ ✧ ✨ ✦ ✧':opening==='sakura'?'🌸 🌸 🌸 🌸':opening==='rainbow'?'🌈 ☁️ ☁️':'✧'}</div>}<div className="openingHeading">{title}</div></div>:null}
