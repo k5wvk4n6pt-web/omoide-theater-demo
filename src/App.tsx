@@ -138,6 +138,31 @@ function clearNowPlaying(){
  }catch{ /* Some browsers only implement part of Media Session. */ }
 }
 
+function PhotoThumbnail({url,name}:{url:string;name:string}){
+ const [thumbnail,setThumbnail]=useState<string>();
+ function capture(image:HTMLImageElement){
+  // Keep a small, independent copy while the preview decodes full-size photos.
+  const side=Math.min(image.naturalWidth,image.naturalHeight);
+  if(!side)return;
+  const canvas=document.createElement('canvas');
+  canvas.width=canvas.height=Math.min(side,224);
+  try{
+   const ctx=canvas.getContext('2d');
+   if(!ctx)return;
+   ctx.drawImage(image,(image.naturalWidth-side)/2,(image.naturalHeight-side)/2,
+    side,side,0,0,canvas.width,canvas.height);
+   const data=canvas.toDataURL('image/png');
+   if(data.startsWith('data:image/'))setThumbnail(data);
+  }catch{
+   // Keep showing the original when the browser cannot copy the image.
+  }finally{
+   canvas.width=canvas.height=0;
+  }
+ }
+ return <img src={thumbnail??url} alt={name} loading="lazy"
+  onLoad={thumbnail?undefined:event=>capture(event.currentTarget)}/>;
+}
+
 function VideoThumbnail({url,name}:{url:string;name:string}){
  const [poster,setPoster]=useState<string|null>(null);
  const videoRef=useRef<HTMLVideoElement>(null);
@@ -1655,7 +1680,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </label>
 </div>:null}
 {playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
-{editPage==='main'?<><h3>写真の並び順</h3><div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} aria-current={selected===i?'true':undefined} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<img src={p.url} alt={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え">
+{editPage==='main'?<><h3>写真の並び順</h3><div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} aria-current={selected===i?'true':undefined} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:<PhotoThumbnail key={p.url} url={p.url} name={p.name}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え">
  <button disabled={selected===0} onClick={()=>moveSelected(0)}>最初へ</button>
  <button disabled={selected===0} onClick={()=>moveSelected(selected-1)}>← 前へ</button>
  <button disabled={selected===photos.length-1} onClick={()=>moveSelected(selected+1)}>後ろへ →</button>
