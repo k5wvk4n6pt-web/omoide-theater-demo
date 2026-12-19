@@ -113,11 +113,11 @@ async function sessionKey(token:string) {
  return 'movie-session:'+await hash(new TextEncoder().encode(token).buffer);
 }
 
-export async function getWatchToken(token:string) {
- const response=await requestProject(token,{},'/view-link');
+export async function getWatchToken(token:string,rotate=false) {
+ const response=await requestProject(token,{method:rotate?'POST':'GET'},'/view-link');
  const data=await response.json();
- if(typeof data.token!=='string'||!watchTokenPattern.test(data.token))throw Error('視聴リンクを作成できませんでした。');
- return data.token as string;
+ if(typeof data.token!=='string'||!watchTokenPattern.test(data.token)||typeof data.password!=='string'||!(/^[a-f0-9]{12}$/).test(data.password))throw Error('視聴リンクとパスワードを取得できませんでした。');
+ return {token:data.token as string,password:data.password as string};
 }
 
 export async function unlockProject(token:string,password:string) {
@@ -145,7 +145,7 @@ async function requestProject(token: string, options: RequestInit = {}, query = 
  if (response.status===401) {
   sessions.delete(key);
   try { if(localStorage.getItem(key)===session)localStorage.removeItem(key) } catch { /* Storage unavailable. */ }
-  throw new PasswordRequired(query==='/unlock'?'パスワードが違います。':'共有作品のパスワードを入力してください。');
+  throw new PasswordRequired(query==='/unlock'?'パスワードが違います。':watchTokenPattern.test(token)?'視聴専用パスワードを入力してください。':'共有作品のパスワードを入力してください。');
  }
  if (response.status === 412) throw new SharedProjectConflict('別の人が先に保存しました。編集中の内容はこの画面に残っています。');
  if (!response.ok) {

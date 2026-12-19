@@ -208,7 +208,7 @@ function MoviePassword({token,onUnlock}:{token:string;onUnlock:()=>void}){
    input.select();
   }finally{setBusy(false)}
  }}>
-  <label>共有作品のパスワード
+  <label>{token.includes('.')?'視聴専用パスワード':'共有作品のパスワード'}
    <input type="password" name="password" autoComplete="current-password" autoCapitalize="none"
     required maxLength={64} style={{width:'100%',fontSize:16,padding:12,boxSizing:'border-box'}}/>
   </label>
@@ -246,6 +246,8 @@ const pendingShareToken=useRef<string|null>(null);
 const shareLinkField=useRef<HTMLInputElement>(null);
  const [viewOnly,setViewOnly]=useState(()=>window.location.hash.startsWith('#watch='));
  const [watchLink,setWatchLink]=useState('');
+ const [watchPassword,setWatchPassword]=useState('');
+ const watchPasswordField=useRef<HTMLInputElement>(null);
  const watchingRef=useRef(window.location.hash.startsWith('#watch='));
 const [thumbUrls,setThumbUrls]=useState<Record<string,string>>({});
 const thumbRef=useRef<Record<string,string>>({});
@@ -1305,7 +1307,7 @@ function sharedLink(token:string){
 }
 function leaveSharedProject(){
  if(window.location.hash.startsWith('#share='))window.history.replaceState(null,'',window.location.pathname+window.location.search);
- setShared(null);setShareNotice('');setShareConflict(false);setWatchLink('');pendingShareToken.current=null;
+ setShared(null);setShareNotice('');setShareConflict(false);setWatchLink('');setWatchPassword('');pendingShareToken.current=null;
 }
 async function saveOnline(){
  if(viewOnly||draftBusy||shareConflict)return;
@@ -1356,19 +1358,26 @@ async function copyShareLink(){
   setShareNotice('選択した共有リンクをコピーしてください。');
  }
 }
-async function copyWatchLink(){
+async function copyWatchLink(rotate=false){
  if(!shared||viewOnly||draftBusy)return;
+ if(rotate&&!window.confirm('視聴専用パスワードを変更しますか？URLは変わりませんが、以前のパスワードと認証は無効になります。'))return;
  setDraftBusy(true);
  try{
-  const token=await getWatchToken(shared.token);
+  const {token,password}=await getWatchToken(shared.token,rotate);
   const link=window.location.origin+window.location.pathname+'#watch='+token;
-  setWatchLink(link);
-  try{await navigator.clipboard.writeText(link);setShareNotice('視聴専用リンクをコピーしました。')}
+  setWatchLink(link);setWatchPassword(password);
+  if(rotate){setShareNotice('視聴専用パスワードを変更しました。新しいパスワードを共有してください。');return;}
+  try{await navigator.clipboard.writeText(link);setShareNotice('視聴専用リンクをコピーしました。パスワードは別に共有してください。')}
   catch{setShareNotice('下の視聴専用リンクをコピーしてください。')}
  }catch(error){
   if(error instanceof PasswordRequired)setLockedToken(shared.token);
   setShareNotice(error instanceof Error?error.message:'視聴リンクを発行できませんでした。');
  }finally{setDraftBusy(false)}
+}
+async function copyWatchPassword(){
+ if(!watchPassword)return;
+ try{await navigator.clipboard.writeText(watchPassword);setShareNotice('視聴専用パスワードをコピーしました。')}
+ catch{watchPasswordField.current?.focus();watchPasswordField.current?.select();setShareNotice('選択したパスワードをコピーしてください。')}
 }
 const [openingShare,setOpeningShare]=useState(()=>/^#(?:share|watch)=/.test(window.location.hash));
 const [lockedToken,setLockedToken]=useState('');
@@ -1410,7 +1419,7 @@ useEffect(()=>{
    if(signal.aborted)return;
    applyStoredProject(project,null);
    setShared({token,etag});
-   setWatchLink('');setEditTool(null);
+   setWatchLink('');setWatchPassword('');setEditTool(null);
    setShareConflict(false);
    setEditPage(watching?'opening':'main');
    setDraftInfo('');
@@ -1783,9 +1792,11 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
   setShareNotice('認証しました。もう一度操作してください。');
  }}/>}
  <p className="note">上の共有リンクは編集者用です。クラスの皆さんには下の視聴専用リンクを共有してください。</p>
- <div className="actions"><button disabled={draftBusy||importing||musicLoading} onClick={copyWatchLink}>視聴専用リンクを作成・コピー</button></div>
- {watchLink&&<label>視聴専用リンク<input type="text" readOnly value={watchLink} onFocus={e=>e.currentTarget.select()}/></label>}
- <p className="note">視聴専用リンクは共有保存した最新版を再生します。編集・保存はできません。パスワードが必要な作品は、視聴時にも入力が必要です。</p>
+ <div className="actions"><button disabled={draftBusy||importing||musicLoading} onClick={()=>void copyWatchLink()}>視聴専用リンク・パスワードを表示</button></div>
+ {watchLink&&<><label>視聴専用リンク<input type="text" readOnly value={watchLink} onFocus={e=>e.currentTarget.select()}/></label>
+ <label>視聴専用パスワード<input ref={watchPasswordField} type="text" readOnly value={watchPassword} onFocus={e=>e.currentTarget.select()}/></label>
+ <div className="actions"><button type="button" disabled={draftBusy} onClick={copyWatchPassword}>パスワードをコピー</button><button type="button" disabled={draftBusy||importing||musicLoading} onClick={()=>void copyWatchLink(true)}>パスワードを変更</button></div></>}
+ <p className="note">視聴には専用パスワードが必要です。編集用パスワードとは別です。共有保存した最新版を再生でき、編集・保存はできません。</p>
  <div className="actions">
   <a className="downloadLink" target="_blank" rel="noreferrer" href={submissionSite+'manage#project='+shared.token}>きく組の提出データを追加</a>
  </div>
