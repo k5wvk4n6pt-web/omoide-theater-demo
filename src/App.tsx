@@ -1,3 +1,4 @@
+import {trackUsage,trackOpen,analyticsDisabled} from './usageAnalytics';
 import {toneFilter, type MediaTone} from './mediaTone';
 import {defaultVideoFade, readVideoFade, videoBgmLevel} from './videoBgm';
 import {alignPhotos,analyzeSong,sceneFadeSeconds,fadeLength,readBeatCount,type BeatCount} from './rhythm';
@@ -481,6 +482,7 @@ const [exportResult,setExportResult]=useState<{url:string;name:string;blob:Blob}
 const exportUrl=useRef<string|null>(null);
 useEffect(()=>()=>{if(exportUrl.current)URL.revokeObjectURL(exportUrl.current)},[]);
 useEffect(()=>{void refreshProjects().catch(()=>setDraftInfo('保存作品を読み取れませんでした'))},[]);
+useEffect(()=>{if(step==='home'&&!shared&&!viewOnly)trackOpen()},[step,shared,viewOnly]);
 useEffect(()=>()=>{Object.values(thumbRef.current).forEach(url=>URL.revokeObjectURL(url))},[]);
 const photosRef=useRef<Photo[]>([]);
 const photoStrip=useRef<HTMLDivElement>(null);
@@ -681,6 +683,7 @@ async function uploadCard(side:CardSide,file:File|undefined){
   const media:CardMedia={id:cardFileId(side),name:file.name,kind,url,duration,effect:'none'};
   setPlaying(false);stopMusic();setScrubbing(false);setPreviewPosition(0);
   if(side==='opening')setOpeningMedia(media);else setEndingMedia(media);
+  if(!shared&&!viewOnly&&!pendingShareToken.current)trackUsage('add');
  }catch(error){
   URL.revokeObjectURL(url);
   if(sequence===request.current)setCardError(error instanceof Error?error.message:'素材を読み込めませんでした。');
@@ -696,6 +699,7 @@ function cardPicker(side:CardSide,media:CardMedia|null){
  {cardError?<p className="musicError" role="alert">{cardError}</p>:null}</>;
 }
 function prependDirectMedia(items:Photo[]){
+ if(items.length&&!shared&&!viewOnly&&!pendingShareToken.current)trackUsage('add');
  const previous=photosRef.current;
  if(previous.length)setUndoStack(stack=>[...stack.slice(-19),previous]);
  setRedoStack([]);
@@ -1376,6 +1380,7 @@ async function restoreProject(targetId:string){
  try{
   const draft=await loadProject(targetId);if(!draft){setDraftInfo('保存された作品がありません');return}
   applyStoredProject(draft,targetId);
+  if(!shared&&!viewOnly&&!pendingShareToken.current)trackUsage('resume');
   setDraftInfo('保存した作品を開きました');
  }catch(e){setDraftInfo('読み込めませんでした。'+(e instanceof Error?' '+e.message:''))}
  finally{setDraftBusy(false)}
@@ -1523,7 +1528,7 @@ async function eraseProject(targetId:string){
 async function copyProject(targetId:string){
  try{await duplicateProject(targetId,id());await refreshProjects();setDraftInfo('作品を複製しました')}catch{setDraftInfo('複製できませんでした')}
 }
-function newProject(){setNormalizeIds(null);setNormalizeNotice('');setVideoFade(defaultVideoFade);setPauseBgmDuringVideo(true);setSyncRhythm(false);setBeatCount(8);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
+function newProject(){setNormalizeIds(null);setNormalizeNotice('');setVideoFade(defaultVideoFade);setPauseBgmDuringVideo(true);setSyncRhythm(false);setBeatCount(8);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();trackUsage('start');setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
 
 async function makeMovie(){
  if(!photos.length||exporting||normalizing)return;
@@ -1538,6 +1543,7 @@ async function makeMovie(){
   if(exportUrl.current)URL.revokeObjectURL(exportUrl.current);
   const url=URL.createObjectURL(blob);exportUrl.current=url;
   setExportResult({url,name:'omoide-theater.'+extension,blob});
+  if(!shared&&!viewOnly&&!pendingShareToken.current)trackUsage('export');
  }catch(e){setExportError(e instanceof Error?e.message:'動画を書き出せませんでした')}
  finally{setExporting(false)}
 }
@@ -1768,7 +1774,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
       </div>
     </div>
   </div>
-  {projects.length>0?<div className="draftBox"><h3>📁 保存した作品（{projects.length}件）</h3><div className="projectList">{projects.map(p=><div className="projectCard" key={p.id}>{thumbUrls[p.id]?<img src={thumbUrls[p.id]} alt="作品の表紙"/>:<div className="projectFallback">🎬</div>}<div className="projectDetail"><strong>{p.title}</strong><small>{p.photoCount}枚 · {new Date(p.savedAt).toLocaleString('ja-JP')}</small><div className="projectButtons"><button onClick={()=>restoreProject(p.id)} disabled={draftBusy}>編集する</button><button onClick={()=>copyProject(p.id)} disabled={draftBusy}>複製</button><button onClick={()=>eraseProject(p.id)} disabled={draftBusy}>削除</button></div></div></div>)}</div></div>:null}{draftInfo?<p className="note" role="status">{draftInfo}</p>:null}</section>:null}
+  {projects.length>0?<div className="draftBox"><h3>📁 保存した作品（{projects.length}件）</h3><div className="projectList">{projects.map(p=><div className="projectCard" key={p.id}>{thumbUrls[p.id]?<img src={thumbUrls[p.id]} alt="作品の表紙"/>:<div className="projectFallback">🎬</div>}<div className="projectDetail"><strong>{p.title}</strong><small>{p.photoCount}枚 · {new Date(p.savedAt).toLocaleString('ja-JP')}</small><div className="projectButtons"><button onClick={()=>restoreProject(p.id)} disabled={draftBusy}>編集する</button><button onClick={()=>copyProject(p.id)} disabled={draftBusy}>複製</button><button onClick={()=>eraseProject(p.id)} disabled={draftBusy}>削除</button></div></div></div>)}</div></div>:null}{draftInfo?<p className="note" role="status">{draftInfo}</p>:null}<p className="note" style={{textAlign:'center',fontSize:'12px',margin:'16px 8px'}}>利用状況の集計：写真・動画・作品内容は送信しません。 <a href={analyticsDisabled()?'?analytics=on':'?analytics=off'}>{analyticsDisabled()?'停止中（再開する）':'集計から除外する'}</a></p></section>:null}
 {step==='edit'?<section className="panel"><div className="sectionHeading"><h2>ムービーを作成</h2></div><nav className="editSteps illustratedEditSteps" aria-label="編集の手順">{([['opening','① オープニング'],['main','② 本編'],['ending','③ エンディング'],['finish','④ 完成・保存']] as const).map(([key,label])=><button key={key} className={editPage===key?'active':''} aria-label={label} data-step={key} aria-current={editPage===key?'step':undefined} onClick={()=>{setPlaying(false);setScrubbing(false);setEditPage(key)}}><img src={editorArtwork} alt="" width={1536} height={1024}/></button>)}</nav>{editPage!=='opening'?<div className="actions" role="group" aria-label="写真・動画の追加">
 <label className={'mediaPicker'+(photos.length===0?' primary':'')}>
  ＋ 写真を追加する
