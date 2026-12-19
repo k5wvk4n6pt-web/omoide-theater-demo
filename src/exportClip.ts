@@ -1,6 +1,6 @@
 import {ALL_FORMATS, BlobSource, CanvasSink, Input} from 'mediabunny';
 import {decodeVideoAudio} from './mixVideoAudio';
-import {clipGainValue} from './audioVolume';
+import {clipGainValue,createVoiceDynamics} from './audioVolume';
 import type {ExportPhoto} from './exportMovie';
 
 export type ClipFrame = HTMLCanvasElement | OffscreenCanvas | HTMLVideoElement;
@@ -76,12 +76,17 @@ export async function prepareClip(photo:ExportPhoto,width:number,duration:number
  const start=photo.trimStart??0;
  let reader:Reader|undefined;
  let sound:AudioBufferSourceNode|undefined;
+ let gain:GainNode|undefined;
+ let dynamics:ReturnType<typeof createVoiceDynamics>|undefined;
  let started=false;
  let firstTime:number|undefined;
  let lastTime=0;
  function close(){
   if(sound&&started)sound.stop();
   sound?.disconnect();
+  gain?.disconnect();
+  dynamics?.compressor.disconnect();
+  dynamics?.limiter.disconnect();
   reader?.close();
   input.dispose();
  }
@@ -89,12 +94,15 @@ export async function prepareClip(photo:ExportPhoto,width:number,duration:number
   if(dest&&photo.keepAudio!==false&&clipGainValue(photo.audioVolume)>0&&await input.getPrimaryAudioTrack()){
    const ctx=dest.context as AudioContext;
    const buffer=await decodeVideoAudio(ctx,blob);
-   const gain=ctx.createGain();
+   gain=ctx.createGain();
    gain.gain.value=clipGainValue(photo.audioVolume);
    sound=ctx.createBufferSource();
    sound.buffer=buffer;
    sound.connect(gain);
-   gain.connect(dest);
+   if(photo.audioNormalized){
+    dynamics=createVoiceDynamics(ctx);
+    gain.connect(dynamics.compressor);dynamics.limiter.connect(dest);
+   }else gain.connect(dest);
   }
   const frames=reader=await frameReader(input,photo,width);
   const initial=await frames.read(start);
