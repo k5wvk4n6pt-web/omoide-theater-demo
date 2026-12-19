@@ -468,6 +468,8 @@ const [videoFade,setVideoFade]=useState(defaultVideoFade);
 const previewBgmLevel=useRef(1);
 const [previewVideoScene,setPreviewVideoScene]=useState<number|null>(null);
 const [previewVideoBlocked,setPreviewVideoBlocked]=useState(false);
+ const [singlePreviewPlaying,setSinglePreviewPlaying]=useState(false);
+ const singlePreviewRange=useRef<{url:string;start:number;end:number}|null>(null);
 const [audioInterrupted,setAudioInterrupted]=useState(false);
 const interruptPreview=useRef(()=>{});
 const [musicError,setMusicError]=useState('');
@@ -911,25 +913,37 @@ function adjustTrim(start:number,end:number,previewTime:number){
  update(selected,{trimStart:start,duration:end-start});
 }
 function finishTrimPreview(video:HTMLVideoElement){
- if(playing||!trimming||scrubbing||video.seeking)return;
- if(!video.ended&&(video.paused||video.currentTime<trimEnd))return;
+ const range=singlePreviewRange.current;
+ if(playing||!range||scrubbing||video.seeking||video.src!==range.url)return;
+ if(!video.ended&&(video.paused||video.currentTime<range.end))return;
  video.pause();
- // Leave the player cued at the start for the next tap, including at EOF.
- video.currentTime=trimStart;
+ singlePreviewRange.current=null;
+ setSinglePreviewPlaying(false);
+ try{video.currentTime=range.start}catch{}
 }
 function previewTrim(){
  const video=previewVideo.current;
- if(!video||playing||scrubbing)return;
+ if(!video||playing||scrubbing||previewMedia?.kind!=='video')return;
+ if(!video.paused&&singlePreviewRange.current){video.pause();return;}
  setTrimPreviewError('');
  video.pause();
- setPreviewClipVolume(current?.keepAudio===false?0:current?.audioVolume,true,current?.audioNormalized===true);
+ const start=visibleCard?0:activePhoto?.trimStart??0;
+ const end=start+previewMedia.duration;
+ singlePreviewRange.current={url:previewMedia.url,start,end};
+ setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true);
  try{
-  video.currentTime=trimStart;
-  // Call play within the tap so iPhone can start audio after seeking.
+  video.currentTime=start;
   void video.play().catch(error=>{
-   if(error?.name!=='AbortError')setTrimPreviewError('選んだ範囲を再生できませんでした。');
+   singlePreviewRange.current=null;setSinglePreviewPlaying(false);
+   if(error?.name!=='AbortError')setTrimPreviewError('選んだ動画を再生できませんでした。');
   });
- }catch{setTrimPreviewError('選んだ範囲を再生できませんでした。');}
+ }catch{singlePreviewRange.current=null;setSinglePreviewPlaying(false);setTrimPreviewError('選んだ動画を再生できませんでした。');}
+}
+function resumeBlockedPreview(){
+ const video=previewVideo.current;
+ if(!video)return;
+ setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true);
+ void video.play().catch(()=>setPreviewVideoBlocked(true));
 }
 const scrubScene=!playing&&scrubbing&&photos.length?previewSceneAt(Math.min(previewPosition,total)):null;
 const previewIndex=playing&&phase==='photos'?playIndex:
@@ -1177,7 +1191,7 @@ useEffect(()=>{
  if(!playing||!playingVideo){
   if(!playing){
    if(previewMedia?.kind==='video'){
-    if(video.src!==previewMedia.url)video.src=previewMedia.url;
+    if(video.src!==previewMedia.url){video.pause();singlePreviewRange.current=null;setSinglePreviewPlaying(false);video.src=previewMedia.url;}
     if(scrubVideoTime!==null){
      video.pause();
      const seek=()=>{try{video.currentTime=scrubVideoTime}catch{}};
@@ -1246,6 +1260,7 @@ function selectPreviewScene(index:number){
 function startPreview(){
  if(normalizing||!photos.length)return;
  if(playing){seekPreview(previewPosition);return;}
+ singlePreviewRange.current=null;setSinglePreviewPlaying(false);
  const position=previewPosition>=total?0:previewPosition;
  const {phase:nextPhase,index:nextIndex,offset}=previewSceneAt(position);
  const card=nextPhase==='intro'?openingClip:nextPhase==='outro'?endingClip:null;
@@ -1655,14 +1670,15 @@ const previewContent=<>
 {playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&previousPhoto.kind==='video'&&previousImage?
  <div key={'under-'+sceneKey} className="transitionUnderlay">{outgoingImage(previousImage,previousPhoto)}</div>:null}
 <div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):playing&&phase==='outro'?'animate '+endingTransition:'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
-<video ref={previewVideo} playsInline onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={event=>{
+<video ref={previewVideo} playsInline onPlay={()=>{if(!playing&&singlePreviewRange.current)setSinglePreviewPlaying(true);setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true)}} controls={false} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={event=>{
  if(!event.currentTarget.paused)return;
+ setSinglePreviewPlaying(false);if(!event.currentTarget.ended)singlePreviewRange.current=null;
  stopAdjustedClipAudio();
  if(!playing){
   releaseClipContext();
   if(!musicPlaying)clearNowPlaying();
  }
-}} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={event=>{syncAdjustedClipAudio();if(playing&&playingVideo&&event.currentTarget.src===previewMedia?.url){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{filter:visibleCard?undefined:toneFilter(activePhoto),transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
+}} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={event=>{syncAdjustedClipAudio();if(playing&&playingVideo&&event.currentTarget.src===previewMedia?.url){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{pointerEvents:'none',filter:visibleCard?undefined:toneFilter(activePhoto),transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
 </div>
 {previewLayers.map(({photo,role})=>{
  if(role==='previous')return outgoingImage(photo.url,photo,photo.id);
@@ -1693,8 +1709,8 @@ const previewContent=<>
 {showOpening && opening==='fuji_graduation' ? <img className="openingTitleArtwork" src={graduationArtwork} alt="令和9年 卒園式 思い出アルバム"/> : null}
 {showOpening&&opening!=='curtain'&&opening!=='album'&&opening!=='fuji_graduation'&&opening!=='none'&&opening!=='upload'?<div key={'opening-'+sceneKey} className={'openingOverlay opening-'+opening}>{(['gold_light','floral_wedding','sakura_tunnel','balloon_party','starry_story','retro_cinema'].includes(opening))?<><div className="openingPhotoBackground" style={{backgroundImage:`url(${import.meta.env.BASE_URL}${opening}.png)`}}/><div className={"openingPhotoParticles"+(opening==='sakura_tunnel'?" sakuraPetalParticles":"")} aria-hidden="true">{Array.from({length:14},(_,i)=><span key={i} style={{left:(i*37%97)+'%',top:(i*23%91)+'%',animationDelay:-(i*.43)+'s'}}>{opening==='sakura_tunnel'?' ':opening==='balloon_party'?'🎈':opening==='floral_wedding'?'✿':opening==='retro_cinema'?'✦':opening==='starry_story'?'✧':'✦'}</span>)}</div></>:null}{opening==='countdown'?(!openingStill||!title.trim())&&<div className="countdownDial" aria-label="3、2、1とカウントダウン"><span className="countdownNumber countdownThree">3</span><span className="countdownNumber countdownTwo">2</span><span className="countdownNumber countdownOne">1</span><span className="countdownSweep"/></div>:<div className="openingOrnaments" aria-hidden="true">{opening==='sparkle'?'✦ ✧ ✨ ✦ ✧':opening==='sakura'?'🌸 🌸 🌸 🌸':opening==='rainbow'?'🌈 ☁️ ☁️':'✧'}</div>}<div className="openingHeading">{title}</div></div>:null}
 </div></div>
-{trimming?<div className="actions">
- <button type="button" disabled={playing||scrubbing} onClick={previewTrim} aria-label="トリミングで選んだ範囲を視聴">▶ 視聴</button>
+{!viewOnly&&!playing&&!scrubbing&&previewMedia?.kind==='video'?<div className="actions">
+ <button type="button" disabled={normalizing} onClick={previewTrim}>{singlePreviewPlaying?'■ 停止':trimming?'▶ 選んだ範囲を視聴':'▶ この動画を視聴'}</button>
  {trimPreviewError?<p role="status">{trimPreviewError}</p>:null}
 </div>:null}
 {audioInterrupted?<p className="note" role="status">一時停止しました。「音声を再開」で映像とBGMが続きから再生されます。</p>:null}
@@ -1723,7 +1739,7 @@ const previewContent=<>
   <input type="range" min={0} max={total} step="any" value={Math.min(previewPosition,total)} onChange={e=>seekPreview(Number(e.target.value))}/>
  </label>
 </div>:null}
-{playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
+{playing&&previewVideoBlocked?<div className="actions"><button type="button" onClick={resumeBlockedPreview}>▶ 動画の再生を続ける</button><p className="note" role="status">ボタンを押すと、音声付きでプレビューを続けられます。</p></div>:null}
 </>;
 if(viewOnly){
  return <main className="theaterEditor">
