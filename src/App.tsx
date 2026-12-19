@@ -729,7 +729,7 @@ async function addPhotos(files:FileList|null){
    const url=URL.createObjectURL(file);
    urls.push(url);
    const seconds=video?await readVideoDuration(url):defaultPhotoDuration;
-   return {id:id(),kind:video?'video':'image',name:file.name,url,duration:seconds,sourceDuration:video?seconds:undefined,trimStart:0,keepAudio:video,effect:'fade'};
+   return {id:id(),kind:video?'video':'image',name:file.name,url,duration:seconds,sourceDuration:video?seconds:undefined,trimStart:0,keepAudio:video,effect:video?'none':'fade'};
   }));
   prependDirectMedia(items);
   setImportNotice(items.length+'件を本編の先頭に追加しました。'+(selectedFiles.length<chosenFiles.length?' 対応していないファイルは追加できませんでした。':''));
@@ -775,7 +775,7 @@ function addVoiceMix(){
  const {blob,extension,duration}=mixResult;
  prependDirectMedia([{
   id:id(),kind:'video',name:'音声合成.'+extension,url:URL.createObjectURL(blob),
-  duration,sourceDuration:duration,trimStart:0,keepAudio:true,effect:'fade',
+  duration,sourceDuration:duration,trimStart:0,keepAudio:true,effect:'none',
  }]);
  setMixVideos([]);setMixImage(null);setMixResult(null);setMixOpen(false);
  setImportNotice('音声と画像を合成し、本編の先頭に追加しました。');
