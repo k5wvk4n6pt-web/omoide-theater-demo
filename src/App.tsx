@@ -1571,7 +1571,7 @@ if(openingShare){
     <button className="primary" onClick={()=>setRetryShare(n=>n+1)}>もう一度読み込む</button>
     {!viewOnly&&<button onClick={()=>{leaveSharedProject();setOpeningShare(false);setStep('home')}}>ホームに戻る</button>}
    </div>:<>
-    <p role="status">{viewOnly?'ムービーを読み込んでいます。':'共有作品を読み込んでいます。完了すると編集画面が開きます。'}</p>
+    <p role="status">{viewOnly?(transfer.total>0||transfer.bytes>0?'ムービーの素材を読み込んでいます。':'最新版を確認しています。'):'共有作品を読み込んでいます。完了すると編集画面が開きます。'}</p>
     <progress aria-label="共有作品の読み込み" style={{width:'100%',accentColor:'#984666'}}
      max={transfer.total||1} value={transfer.total?transfer.bytes:undefined}/>
     {transfer.bytes>0&&<p>{mb(transfer.bytes)}{transfer.total>0?' / '+mb(transfer.total):''}</p>}

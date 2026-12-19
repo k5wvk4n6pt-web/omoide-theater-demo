@@ -164,9 +164,9 @@ async function hash(bytes:ArrayBuffer){
 }
 
 async function localCopy(token:string){
- if(watchTokenPattern.test(token))return null;
+ // A viewing link has its own cache entry, separate from the editor token.
  try{
-  const cache=await caches.open('omoide-shared-v1');
+  const cache=await caches.open(watchTokenPattern.test(token)?'omoide-watch-v1':'omoide-shared-v1');
   const id=await hash(new TextEncoder().encode(token).buffer);
   const key=new URL('./shared-cache/'+id,location.href).href;
   return {cache,key};
@@ -271,20 +271,34 @@ export async function loadSharedProject(token:string,signal?:AbortSignal,progres
  const local=await localCopy(token);
  const cached=await local?.cache.match(local.key).catch(()=>undefined);
  const previous=cached?.headers.get('ETag');
- let project:StoredProject|undefined;
- let cachedSize=0;
- if(cached&&previous){
-  try{const blob=await cached.blob();cachedSize=blob.size;project=await decodeProject(blob)}catch{await local?.cache.delete(local.key).catch(()=>{})}
- }
  let result;
- if(project&&previous){
-  const index=await requestProject(token,{signal,headers:{'If-None-Match':previous}},'?index=1');
-  if(index.status===204&&revision(index)===previous)return trackProject(token,previous,project,cachedSize);
-  if(index.headers.get('Content-Type')?.includes('application/json')){
-   result=await mergeChanges(token,project,index,signal,progress);
+ if(cached&&previous){
+  // Authenticate and check the saved revision before reading or displaying cached media.
+  // An expired or rotated viewing password must never permit offline playback.
+  let index:Response;
+  try{
+   index=await requestProject(token,{signal,headers:{'If-None-Match':previous}},'?index=1');
+  }catch(error){
+   if(error instanceof PasswordRequired&&watchTokenPattern.test(token)){
+    await local?.cache.delete(local.key).catch(()=>{});
+   }
+   throw error;
+  }
+  signal?.throwIfAborted();
+  if(index.status===204||index.headers.get('Content-Type')?.includes('application/json')){
+   let project:StoredProject|undefined;
+   let cachedSize=0;
+   try{const blob=await cached.blob();cachedSize=blob.size;project=await decodeProject(blob)}
+   catch{await local?.cache.delete(local.key).catch(()=>{})}
+   signal?.throwIfAborted();
+   if(!project)result=await downloadProject(token,signal,progress);
+   else if(index.status===204&&revision(index)===previous)return trackProject(token,previous,project,cachedSize);
+   else if(index.headers.get('Content-Type')?.includes('application/json'))result=await mergeChanges(token,project,index,signal,progress);
+   else result=await downloadProject(token,signal,progress);
   }else result={blob:await index.blob(),etag:revision(index)};
  }else result=await downloadProject(token,signal,progress);
  const decoded=await decodeProject(result.blob);
+ signal?.throwIfAborted();
  await remember(token,result.blob,result.etag);
  return trackProject(token,result.etag,decoded,result.blob.size);
 }
