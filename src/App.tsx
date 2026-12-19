@@ -15,7 +15,7 @@ import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
 import type {ProjectSummary,StoredProject} from './draftStore';
-import {PasswordRequired,unlockProject,loadSharedProject,newShareToken,saveSharedProject,shareTokenFromHash,SharedProjectConflict} from './sharedProject';
+import {PasswordRequired,unlockProject,loadSharedProject,getWatchToken,newShareToken,saveSharedProject,shareTokenFromHash,SharedProjectConflict} from './sharedProject';
 type CardSide='opening'|'ending';
 type CardMedia={id:string;name:string;kind:'image'|'video';url:string;duration:number;effect:'none'};
 const cardFileId=(side:CardSide)=>'title-card:'+side;
@@ -244,6 +244,9 @@ const [shareNotice,setShareNotice]=useState('');
 const [shareConflict,setShareConflict]=useState(false);
 const pendingShareToken=useRef<string|null>(null);
 const shareLinkField=useRef<HTMLInputElement>(null);
+ const [viewOnly,setViewOnly]=useState(()=>window.location.hash.startsWith('#watch='));
+ const [watchLink,setWatchLink]=useState('');
+ const watchingRef=useRef(window.location.hash.startsWith('#watch='));
 const [thumbUrls,setThumbUrls]=useState<Record<string,string>>({});
 const thumbRef=useRef<Record<string,string>>({});
 async function refreshProjects(){const list=await listProjects();setProjects(list);Object.values(thumbRef.current).forEach(url=>URL.revokeObjectURL(url));const urls:Record<string,string>={};list.forEach(p=>{if(p.thumbnail)urls[p.id]=URL.createObjectURL(p.thumbnail)});thumbRef.current=urls;setThumbUrls(urls)}
@@ -1302,10 +1305,10 @@ function sharedLink(token:string){
 }
 function leaveSharedProject(){
  if(window.location.hash.startsWith('#share='))window.history.replaceState(null,'',window.location.pathname+window.location.search);
- setShared(null);setShareNotice('');setShareConflict(false);pendingShareToken.current=null;
+ setShared(null);setShareNotice('');setShareConflict(false);setWatchLink('');pendingShareToken.current=null;
 }
 async function saveOnline(){
- if(draftBusy||shareConflict)return;
+ if(viewOnly||draftBusy||shareConflict)return;
  if(!shared&&!pendingShareToken.current&&!window.confirm('作品の写真・動画・BGMをネットに保存します。共有リンクを知っている人は作品を開いて編集できます。保存しますか？'))return;
  setDraftBusy(true);setShareNotice('共有先に保存しています…');
  try{
@@ -1353,7 +1356,21 @@ async function copyShareLink(){
   setShareNotice('選択した共有リンクをコピーしてください。');
  }
 }
-const [openingShare,setOpeningShare]=useState(()=>window.location.hash.startsWith('#share='));
+async function copyWatchLink(){
+ if(!shared||viewOnly||draftBusy)return;
+ setDraftBusy(true);
+ try{
+  const token=await getWatchToken(shared.token);
+  const link=window.location.origin+window.location.pathname+'#watch='+token;
+  setWatchLink(link);
+  try{await navigator.clipboard.writeText(link);setShareNotice('視聴専用リンクをコピーしました。')}
+  catch{setShareNotice('下の視聴専用リンクをコピーしてください。')}
+ }catch(error){
+  if(error instanceof PasswordRequired)setLockedToken(shared.token);
+  setShareNotice(error instanceof Error?error.message:'視聴リンクを発行できませんでした。');
+ }finally{setDraftBusy(false)}
+}
+const [openingShare,setOpeningShare]=useState(()=>/^#(?:share|watch)=/.test(window.location.hash));
 const [lockedToken,setLockedToken]=useState('');
 const [shareError,setShareError]=useState('');
 const [transfer,setTransfer]=useState({bytes:0,total:0});
@@ -1363,13 +1380,18 @@ useEffect(()=>{
  function openLink(){
   request?.abort();
   request=undefined;
-  if(!window.location.hash.startsWith('#share=')){
+  const watching=window.location.hash.startsWith('#watch=');
+  if(watchingRef.current&&!watching){window.location.reload();return;}
+  watchingRef.current=watching;
+  setViewOnly(watching);
+  if(!/^#(?:share|watch)=/.test(window.location.hash)){
    setOpeningShare(false);
    setDraftBusy(false);
    return;
   }
   const token=shareTokenFromHash(window.location.hash);
   setOpeningShare(true);
+  setPlaying(false);stopMusic();
   setShareError('');
   setLockedToken('');
   setTransfer({bytes:0,total:0});
@@ -1388,8 +1410,9 @@ useEffect(()=>{
    if(signal.aborted)return;
    applyStoredProject(project,null);
    setShared({token,etag});
+   setWatchLink('');setEditTool(null);
    setShareConflict(false);
-   setEditPage('main');
+   setEditPage(watching?'opening':'main');
    setDraftInfo('');
    setShareNotice('共有作品を開きました。');
    setOpeningShare(false);
@@ -1533,17 +1556,111 @@ if(openingShare){
  return <main className="theaterEditor">
   <header className="graduationEditorHeader"><img src={editorTitle} alt="卒園ムービー"/></header>
   <section className="panel">
-   <h2>ムービーを作成</h2>
+   <h2>{viewOnly?'卒園ムービー（視聴専用）':'ムービーを作成'}</h2>
    {lockedToken?<MoviePassword key={lockedToken} token={lockedToken} onUnlock={()=>setRetryShare(n=>n+1)}/>:shareError?<div role="alert">
     <p>{shareError}</p>
     <button className="primary" onClick={()=>setRetryShare(n=>n+1)}>もう一度読み込む</button>
-    <button onClick={()=>{leaveSharedProject();setOpeningShare(false);setStep('home')}}>ホームに戻る</button>
+    {!viewOnly&&<button onClick={()=>{leaveSharedProject();setOpeningShare(false);setStep('home')}}>ホームに戻る</button>}
    </div>:<>
-    <p role="status">共有作品を読み込んでいます。完了すると編集画面が開きます。</p>
+    <p role="status">{viewOnly?'ムービーを読み込んでいます。':'共有作品を読み込んでいます。完了すると編集画面が開きます。'}</p>
     <progress aria-label="共有作品の読み込み" style={{width:'100%',accentColor:'#984666'}}
      max={transfer.total||1} value={transfer.total?transfer.bytes:undefined}/>
     {transfer.bytes>0&&<p>{mb(transfer.bytes)}{transfer.total>0?' / '+mb(transfer.total):''}</p>}
    </>}
+  </section>
+ </main>;
+}
+const previewContent=<>
+<div className="previewHeading"><h3>{viewOnly?'卒園ムービー':scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={(analyzing||preparingPlates)&&!playing} onClick={startPreview}>{playing?'■ 停止':preparingPlates?'準備中…':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
+{playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
+  {previousImage&&outgoingImage(previousImage,lastMainPhoto)}
+</div>:null}
+{playing&&phase==='photos'&&playIndex===0&&((hasOpeningArtwork||openingClip?.kind==='video'&&lastVideoFrame)&&showTransitionUnderlay||intro>0&&transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
+ {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:openingClip?.kind==='video'&&lastVideoFrame?<img src={lastVideoFrame} alt=""/>:hasOpeningArtwork?<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
+</div>:null}
+{playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{filter:toneFilter(photos[playIndex-1]),transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
+{showOpening&&opening==='album'?<div className="albumCustomTitle"><span>{title}</span></div>:null}
+{playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&previousPhoto.kind==='video'&&previousImage?
+ <div key={'under-'+sceneKey} className="transitionUnderlay">{outgoingImage(previousImage,previousPhoto)}</div>:null}
+<div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):playing&&phase==='outro'?'animate '+endingTransition:'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
+<video ref={previewVideo} playsInline onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={event=>{
+ if(!event.currentTarget.paused)return;
+ stopAdjustedClipAudio();
+ if(!playing){
+  releaseClipContext();
+  if(!musicPlaying)clearNowPlaying();
+ }
+}} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{filter:visibleCard?undefined:toneFilter(activePhoto),transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
+</div>
+{previewLayers.map(({photo,role})=>{
+ if(role==='previous')return outgoingImage(photo.url,photo,photo.id);
+ if(role==='next')return <div key={photo.id} className="scenePhoto" aria-hidden="true" style={{opacity:0,pointerEvents:'none'}}>
+  <img src={photo.url} alt="" onLoad={event=>{void event.currentTarget.decode().catch(()=>{})}}/>
+ </div>;
+ return <div key={photo.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={photo.url} alt="選択中の写真" style={{filter:toneFilter(photo),transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)'}} /></div>;
+})}
+{!titleCardStill&&!visibleCard&&!activePhoto&&<span>{viewOnly?'ムービーに素材がありません':'上のボタンから写真や動画を追加できます'}</span>}
+{visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
+{(showOpening&&(opening==='none'||opening==='upload'&&!openingMedia)||showEnding&&(endingStyle==='none'||endingStyle==='upload'&&!endingMedia))?
+ <span>{(showOpening?opening:endingStyle)==='none'?'なし':'画像または動画を選んでください'}</span>:null}
+{showOpening&&opening==='curtain'?<div key={'curtain-'+sceneKey} style={{'--opening-duration':intro+'s'} as React.CSSProperties} className={'curtainOverlay curtain-'+curtainColor}><div className="curtainPanel curtainLeft"/><div className="curtainPanel curtainRight"/><div className="curtainCaption">{title}</div></div>:null}
+{showEnding&&(endingStyle==='message'||endingStyle==='fuji_graduation'||visibleCard?.kind==='image')?<div key={'ending-'+sceneKey} className={'scenePhoto'+(playing?' animate '+(endingTransition==='page'?'albumStill':endingTransition):'')} style={{'--circle-duration':'.85s'} as CSSProperties}>
+ {visibleCard?.kind==='image'?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:endingStyle==='fuji_graduation'?
+  <img className="openingTitleArtwork" src={new URL('./assets/graduation-crayon-ending.webp', import.meta.url).href} alt="たくさんの思い出をありがとう 令和9年 卒園式"/>:
+  <div className="endingScreen endingStill"><div>Fin.</div><small>{ending}</small></div>}
+</div>:null}
+{!titleCardStill&&(!playing||phase==='photos')&&shownSticker!=='none'?<div className="previewSticker" aria-hidden="true">{symbols[shownSticker]}</div>:null}
+{!titleCardStill&&activeSubtitle&&(!playing||phase==='photos')?<div className="timedSubtitle" style={{color:activePhoto.subtitleColor??'#ffffff',fontSize:(activePhoto.subtitleSize??22)+'px',WebkitTextStroke:'0.5px '+(activePhoto.subtitleOutline??'#202020'),textShadow:'-1px -1px 0 '+(activePhoto.subtitleOutline??'#202020')+', 1px 1px 0 '+(activePhoto.subtitleOutline??'#202020')}}>{activeSubtitle.text}</div>:null}
+{!titleCardStill&&activePhoto?.caption&&(!playing||phase==='photos')?<div key={activePhoto.id+'-'+sceneKey} className={'photoCaption '+(editTool==='text'?'draggableCaption':'')+(playing&&phase==='photos'?' captionMotion-'+(activePhoto.captionMotion??'none'):'')} style={{left:(activePhoto.captionX??50)+'%',top:(activePhoto.captionY??83)+'%',bottom:'auto',right:'auto',fontFamily:activePhoto.captionFont==='cursive'?'Yomogi, cursive':activePhoto.captionFont??'sans-serif',color:activePhoto.captionColor??'#ffffff',fontSize:(activePhoto.captionSize??22)+'px',fontWeight:activePhoto.captionWeight??700,textShadow:'none',background:activePhoto.captionBackground?'rgba(0,0,0,.58)':'transparent'}} onPointerDown={e=>{if(!scrubbing&&editTool==='text')beginDrag(e,'caption')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>{activePhoto.captionOutline?<span aria-hidden="true" className="captionOutlineLayer" style={{WebkitTextStroke:((activePhoto.captionWeight??700)>=900?'3.2px ':(activePhoto.captionWeight??700)>=700?'2.2px ':'1.2px ')+(activePhoto.captionOutlineColor??'#222222')}}>{activePhoto.caption}</span>:null}<span className="captionFillLayer" style={{WebkitTextStroke:(activePhoto.captionWeight??700)>=900?'1.35px '+(activePhoto.captionColor??'#ffffff'):(activePhoto.captionWeight??700)>=700?'.65px '+(activePhoto.captionColor??'#ffffff'):'0px transparent',paintOrder:'stroke fill'}}>{activePhoto.caption}</span></div>:null}
+{movingNameplate&&editTool==='nameplate'&&!playing?<div className="nameplateCenterGuide" aria-hidden="true"/>:null}
+{visibleNameplate?<div key={sceneKey} className={'photoNameplate'+(!playing&&!scrubbing&&editPage==='main'&&editTool==='nameplate'?' movable':'')}
+ onPointerDown={e=>{if(!scrubbing&&editPage==='main'&&editTool==='nameplate')beginDrag(e,'nameplate')}}
+ onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} style={{animation:playing&&transitionEffect==='fade'?'trCross var(--fade-seconds) linear var(--fade-delay) both':undefined,left:visibleNameplate.x+'%',top:visibleNameplate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio}}>
+ <PreviewNameplate plate={visibleNameplate} image={plateImages[visibleNameplate.color]}/>
+</div>:null}
+{showOpening && opening==='fuji_graduation' ? <img className="openingTitleArtwork" src={graduationArtwork} alt="令和9年 卒園式 思い出アルバム"/> : null}
+{showOpening&&opening!=='curtain'&&opening!=='album'&&opening!=='fuji_graduation'&&opening!=='none'&&opening!=='upload'?<div key={'opening-'+sceneKey} className={'openingOverlay opening-'+opening}>{(['gold_light','floral_wedding','sakura_tunnel','balloon_party','starry_story','retro_cinema'].includes(opening))?<><div className="openingPhotoBackground" style={{backgroundImage:`url(${import.meta.env.BASE_URL}${opening}.png)`}}/><div className={"openingPhotoParticles"+(opening==='sakura_tunnel'?" sakuraPetalParticles":"")} aria-hidden="true">{Array.from({length:14},(_,i)=><span key={i} style={{left:(i*37%97)+'%',top:(i*23%91)+'%',animationDelay:-(i*.43)+'s'}}>{opening==='sakura_tunnel'?' ':opening==='balloon_party'?'🎈':opening==='floral_wedding'?'✿':opening==='retro_cinema'?'✦':opening==='starry_story'?'✧':'✦'}</span>)}</div></>:null}{opening==='countdown'?(!openingStill||!title.trim())&&<div className="countdownDial" aria-label="3、2、1とカウントダウン"><span className="countdownNumber countdownThree">3</span><span className="countdownNumber countdownTwo">2</span><span className="countdownNumber countdownOne">1</span><span className="countdownSweep"/></div>:<div className="openingOrnaments" aria-hidden="true">{opening==='sparkle'?'✦ ✧ ✨ ✦ ✧':opening==='sakura'?'🌸 🌸 🌸 🌸':opening==='rainbow'?'🌈 ☁️ ☁️':'✧'}</div>}<div className="openingHeading">{title}</div></div>:null}
+</div></div>
+{trimming?<div className="actions">
+ <button type="button" disabled={playing||scrubbing} onClick={previewTrim} aria-label="トリミングで選んだ範囲を視聴">▶ 視聴</button>
+ {trimPreviewError?<p role="status">{trimPreviewError}</p>:null}
+</div>:null}
+{audioInterrupted?<p className="note" role="status">一時停止しました。「音声を再開」で映像とBGMが続きから再生されます。</p>:null}
+{clipVolumeError?<p className="note" role="status">{clipVolumeError}</p>:null}
+{!viewOnly&&editPage==='main'&&current&&!playing&&!scrubbing&&
+ <details className="toneControls">
+  <summary>明るさ・コントラスト</summary>
+  {(['brightness','contrast'] as const).map(key=>
+   <label key={key}>
+    {key==='brightness'?'明るさ':'コントラスト'}
+    <input type="range" min="0" max="200" value={current[key]??100}
+     onPointerDown={()=>{toneGesture.current='start'}}
+     onPointerUp={endToneGesture} onPointerCancel={endToneGesture}
+     onLostPointerCapture={endToneGesture} onBlur={endToneGesture}
+     onChange={e=>{
+      update(selected,{[key]:e.currentTarget.valueAsNumber},toneGesture.current!=='editing');
+      if(toneGesture.current==='start')toneGesture.current='editing';
+     }}/>
+    <span>{current[key]??100}%</span>
+   </label>)}
+  <button type="button" disabled={!toneFilter(current)}
+   onClick={()=>update(selected,{brightness:100,contrast:100})}>補正をリセット</button>
+ </details>}
+{photos.length>0?<div className="previewTimeline">
+ <label>再生位置 <span>{positionLabel(Math.min(previewPosition,total))} / {positionLabel(total)}</span>
+  <input type="range" min={0} max={total} step="any" value={Math.min(previewPosition,total)} onChange={e=>seekPreview(Number(e.target.value))}/>
+ </label>
+</div>:null}
+{playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
+</>;
+if(viewOnly){
+ return <main className="theaterEditor">
+  <header className="graduationEditorHeader"><img src={editorTitle} alt="卒園ムービー"/></header>
+  <section className="panel">
+   <h2>視聴専用</h2>
+   <section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}>{previewContent}</section>
+   <div className="actions"><button type="button" onClick={()=>{setPlaying(false);stopMusic();setRetryShare(n=>n+1)}} disabled={draftBusy}>最新版を読み込む</button></div>
+   <p className="note">園児の写真・動画を含むため、リンクや映像をクラス外に共有しないでください。</p>
   </section>
  </main>;
 }
@@ -1599,87 +1716,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </div>:null}
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
-<section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}><div className="previewHeading"><h3>{scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={(analyzing||preparingPlates)&&!playing} onClick={startPreview}>{playing?'■ 停止':preparingPlates?'準備中…':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
-{playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
-  {previousImage&&outgoingImage(previousImage,lastMainPhoto)}
-</div>:null}
-{playing&&phase==='photos'&&playIndex===0&&((hasOpeningArtwork||openingClip?.kind==='video'&&lastVideoFrame)&&showTransitionUnderlay||intro>0&&transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
- {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:openingClip?.kind==='video'&&lastVideoFrame?<img src={lastVideoFrame} alt=""/>:hasOpeningArtwork?<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
-</div>:null}
-{playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{filter:toneFilter(photos[playIndex-1]),transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
-{showOpening&&opening==='album'?<div className="albumCustomTitle"><span>{title}</span></div>:null}
-{playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&previousPhoto.kind==='video'&&previousImage?
- <div key={'under-'+sceneKey} className="transitionUnderlay">{outgoingImage(previousImage,previousPhoto)}</div>:null}
-<div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):playing&&phase==='outro'?'animate '+endingTransition:'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
-<video ref={previewVideo} playsInline onPlay={()=>setPreviewClipVolume(visibleCard?undefined:activePhoto?.audioVolume,true)} controls={(!playing&&!scrubbing)||previewVideoBlocked} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={event=>{
- if(!event.currentTarget.paused)return;
- stopAdjustedClipAudio();
- if(!playing){
-  releaseClipContext();
-  if(!musicPlaying)clearNowPlaying();
- }
-}} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={()=>{syncAdjustedClipAudio();if(playing&&playingVideo){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{filter:visibleCard?undefined:toneFilter(activePhoto),transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
-</div>
-{previewLayers.map(({photo,role})=>{
- if(role==='previous')return outgoingImage(photo.url,photo,photo.id);
- if(role==='next')return <div key={photo.id} className="scenePhoto" aria-hidden="true" style={{opacity:0,pointerEvents:'none'}}>
-  <img src={photo.url} alt="" onLoad={event=>{void event.currentTarget.decode().catch(()=>{})}}/>
- </div>;
- return <div key={photo.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={photo.url} alt="選択中の写真" style={{filter:toneFilter(photo),transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)'}} /></div>;
-})}
-{!titleCardStill&&!visibleCard&&!activePhoto&&<span>上のボタンから写真や動画を追加できます</span>}
-{visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
-{(showOpening&&(opening==='none'||opening==='upload'&&!openingMedia)||showEnding&&(endingStyle==='none'||endingStyle==='upload'&&!endingMedia))?
- <span>{(showOpening?opening:endingStyle)==='none'?'なし':'画像または動画を選んでください'}</span>:null}
-{showOpening&&opening==='curtain'?<div key={'curtain-'+sceneKey} style={{'--opening-duration':intro+'s'} as React.CSSProperties} className={'curtainOverlay curtain-'+curtainColor}><div className="curtainPanel curtainLeft"/><div className="curtainPanel curtainRight"/><div className="curtainCaption">{title}</div></div>:null}
-{showEnding&&(endingStyle==='message'||endingStyle==='fuji_graduation'||visibleCard?.kind==='image')?<div key={'ending-'+sceneKey} className={'scenePhoto'+(playing?' animate '+(endingTransition==='page'?'albumStill':endingTransition):'')} style={{'--circle-duration':'.85s'} as CSSProperties}>
- {visibleCard?.kind==='image'?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:endingStyle==='fuji_graduation'?
-  <img className="openingTitleArtwork" src={new URL('./assets/graduation-crayon-ending.webp', import.meta.url).href} alt="たくさんの思い出をありがとう 令和9年 卒園式"/>:
-  <div className="endingScreen endingStill"><div>Fin.</div><small>{ending}</small></div>}
-</div>:null}
-{!titleCardStill&&(!playing||phase==='photos')&&shownSticker!=='none'?<div className="previewSticker" aria-hidden="true">{symbols[shownSticker]}</div>:null}
-{!titleCardStill&&activeSubtitle&&(!playing||phase==='photos')?<div className="timedSubtitle" style={{color:activePhoto.subtitleColor??'#ffffff',fontSize:(activePhoto.subtitleSize??22)+'px',WebkitTextStroke:'0.5px '+(activePhoto.subtitleOutline??'#202020'),textShadow:'-1px -1px 0 '+(activePhoto.subtitleOutline??'#202020')+', 1px 1px 0 '+(activePhoto.subtitleOutline??'#202020')}}>{activeSubtitle.text}</div>:null}
-{!titleCardStill&&activePhoto?.caption&&(!playing||phase==='photos')?<div key={activePhoto.id+'-'+sceneKey} className={'photoCaption '+(editTool==='text'?'draggableCaption':'')+(playing&&phase==='photos'?' captionMotion-'+(activePhoto.captionMotion??'none'):'')} style={{left:(activePhoto.captionX??50)+'%',top:(activePhoto.captionY??83)+'%',bottom:'auto',right:'auto',fontFamily:activePhoto.captionFont==='cursive'?'Yomogi, cursive':activePhoto.captionFont??'sans-serif',color:activePhoto.captionColor??'#ffffff',fontSize:(activePhoto.captionSize??22)+'px',fontWeight:activePhoto.captionWeight??700,textShadow:'none',background:activePhoto.captionBackground?'rgba(0,0,0,.58)':'transparent'}} onPointerDown={e=>{if(!scrubbing&&editTool==='text')beginDrag(e,'caption')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag}>{activePhoto.captionOutline?<span aria-hidden="true" className="captionOutlineLayer" style={{WebkitTextStroke:((activePhoto.captionWeight??700)>=900?'3.2px ':(activePhoto.captionWeight??700)>=700?'2.2px ':'1.2px ')+(activePhoto.captionOutlineColor??'#222222')}}>{activePhoto.caption}</span>:null}<span className="captionFillLayer" style={{WebkitTextStroke:(activePhoto.captionWeight??700)>=900?'1.35px '+(activePhoto.captionColor??'#ffffff'):(activePhoto.captionWeight??700)>=700?'.65px '+(activePhoto.captionColor??'#ffffff'):'0px transparent',paintOrder:'stroke fill'}}>{activePhoto.caption}</span></div>:null}
-{movingNameplate&&editTool==='nameplate'&&!playing?<div className="nameplateCenterGuide" aria-hidden="true"/>:null}
-{visibleNameplate?<div key={sceneKey} className={'photoNameplate'+(!playing&&!scrubbing&&editPage==='main'&&editTool==='nameplate'?' movable':'')}
- onPointerDown={e=>{if(!scrubbing&&editPage==='main'&&editTool==='nameplate')beginDrag(e,'nameplate')}}
- onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} onLostPointerCapture={endDrag} style={{animation:playing&&transitionEffect==='fade'?'trCross var(--fade-seconds) linear var(--fade-delay) both':undefined,left:visibleNameplate.x+'%',top:visibleNameplate.y+'%',width:nameplateWidth+'%',aspectRatio:nameplateRatio}}>
- <PreviewNameplate plate={visibleNameplate} image={plateImages[visibleNameplate.color]}/>
-</div>:null}
-{showOpening && opening==='fuji_graduation' ? <img className="openingTitleArtwork" src={graduationArtwork} alt="令和9年 卒園式 思い出アルバム"/> : null}
-{showOpening&&opening!=='curtain'&&opening!=='album'&&opening!=='fuji_graduation'&&opening!=='none'&&opening!=='upload'?<div key={'opening-'+sceneKey} className={'openingOverlay opening-'+opening}>{(['gold_light','floral_wedding','sakura_tunnel','balloon_party','starry_story','retro_cinema'].includes(opening))?<><div className="openingPhotoBackground" style={{backgroundImage:`url(${import.meta.env.BASE_URL}${opening}.png)`}}/><div className={"openingPhotoParticles"+(opening==='sakura_tunnel'?" sakuraPetalParticles":"")} aria-hidden="true">{Array.from({length:14},(_,i)=><span key={i} style={{left:(i*37%97)+'%',top:(i*23%91)+'%',animationDelay:-(i*.43)+'s'}}>{opening==='sakura_tunnel'?' ':opening==='balloon_party'?'🎈':opening==='floral_wedding'?'✿':opening==='retro_cinema'?'✦':opening==='starry_story'?'✧':'✦'}</span>)}</div></>:null}{opening==='countdown'?(!openingStill||!title.trim())&&<div className="countdownDial" aria-label="3、2、1とカウントダウン"><span className="countdownNumber countdownThree">3</span><span className="countdownNumber countdownTwo">2</span><span className="countdownNumber countdownOne">1</span><span className="countdownSweep"/></div>:<div className="openingOrnaments" aria-hidden="true">{opening==='sparkle'?'✦ ✧ ✨ ✦ ✧':opening==='sakura'?'🌸 🌸 🌸 🌸':opening==='rainbow'?'🌈 ☁️ ☁️':'✧'}</div>}<div className="openingHeading">{title}</div></div>:null}
-</div></div>
-{trimming?<div className="actions">
- <button type="button" disabled={playing||scrubbing} onClick={previewTrim} aria-label="トリミングで選んだ範囲を視聴">▶ 視聴</button>
- {trimPreviewError?<p role="status">{trimPreviewError}</p>:null}
-</div>:null}
-{audioInterrupted?<p className="note" role="status">一時停止しました。「音声を再開」で映像とBGMが続きから再生されます。</p>:null}
-{clipVolumeError?<p className="note" role="status">{clipVolumeError}</p>:null}
-{editPage==='main'&&current&&!playing&&!scrubbing&&
- <details className="toneControls">
-  <summary>明るさ・コントラスト</summary>
-  {(['brightness','contrast'] as const).map(key=>
-   <label key={key}>
-    {key==='brightness'?'明るさ':'コントラスト'}
-    <input type="range" min="0" max="200" value={current[key]??100}
-     onPointerDown={()=>{toneGesture.current='start'}}
-     onPointerUp={endToneGesture} onPointerCancel={endToneGesture}
-     onLostPointerCapture={endToneGesture} onBlur={endToneGesture}
-     onChange={e=>{
-      update(selected,{[key]:e.currentTarget.valueAsNumber},toneGesture.current!=='editing');
-      if(toneGesture.current==='start')toneGesture.current='editing';
-     }}/>
-    <span>{current[key]??100}%</span>
-   </label>)}
-  <button type="button" disabled={!toneFilter(current)}
-   onClick={()=>update(selected,{brightness:100,contrast:100})}>補正をリセット</button>
- </details>}
-{photos.length>0?<div className="previewTimeline">
- <label>再生位置 <span>{positionLabel(Math.min(previewPosition,total))} / {positionLabel(total)}</span>
-  <input type="range" min={0} max={total} step="any" value={Math.min(previewPosition,total)} onChange={e=>seekPreview(Number(e.target.value))}/>
- </label>
-</div>:null}
-{playing&&previewVideoBlocked?<p className="note" role="status">動画の再生ボタンを押すと、音声付きでプレビューを続けられます。</p>:null}
+<section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}>{previewContent}
 {editPage==='main'?<><h3>写真の並び順</h3><div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} aria-current={selected===i?'true':undefined} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:i===0?
  <img src={p.url} alt={p.name} loading="eager" decoding="sync"/>:
  <PhotoThumbnail key={p.url} url={p.url} name={p.name} nearby={Math.abs(i-selected)<=1}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え">
@@ -1745,7 +1782,10 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
   setLockedToken('');
   setShareNotice('認証しました。もう一度操作してください。');
  }}/>}
- <p className="note">共有リンクを開いた人は、認証が必要な場合はパスワードを入力して、作品を閲覧・編集できます。</p>
+ <p className="note">上の共有リンクは編集者用です。クラスの皆さんには下の視聴専用リンクを共有してください。</p>
+ <div className="actions"><button disabled={draftBusy||importing||musicLoading} onClick={copyWatchLink}>視聴専用リンクを作成・コピー</button></div>
+ {watchLink&&<label>視聴専用リンク<input type="text" readOnly value={watchLink} onFocus={e=>e.currentTarget.select()}/></label>}
+ <p className="note">視聴専用リンクは共有保存した最新版を再生します。編集・保存はできません。パスワードが必要な作品は、視聴時にも入力が必要です。</p>
  <div className="actions">
   <a className="downloadLink" target="_blank" rel="noreferrer" href={submissionSite+'manage#project='+shared.token}>きく組の提出データを追加</a>
  </div>

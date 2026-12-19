@@ -5,6 +5,7 @@ const signature = 'OMOIDE1\n';
 const limit = 500 * 1024 * 1024;
 const manifestLimit = 2 * 1024 * 1024;
 const tokenPattern = /^[0-9a-f]{64}$/;
+const watchTokenPattern = /^[0-9a-f]{64}\.[0-9a-f]{64}$/;
 
 type Part = {size: number; type: string};
 type Archive = {
@@ -21,6 +22,7 @@ export function newShareToken() {
  return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 export function shareTokenFromHash(hash: string) {
+ if (hash.startsWith('#watch=')) { const token=hash.slice('#watch='.length); return watchTokenPattern.test(token)?token:null; }
  const token = hash.slice('#share='.length);
  return hash.startsWith('#share=') && tokenPattern.test(token) ? token : null;
 }
@@ -111,6 +113,13 @@ async function sessionKey(token:string) {
  return 'movie-session:'+await hash(new TextEncoder().encode(token).buffer);
 }
 
+export async function getWatchToken(token:string) {
+ const response=await requestProject(token,{},'/view-link');
+ const data=await response.json();
+ if(typeof data.token!=='string'||!watchTokenPattern.test(data.token))throw Error('視聴リンクを作成できませんでした。');
+ return data.token as string;
+}
+
 export async function unlockProject(token:string,password:string) {
  const response=await requestProject(token,{method:'POST',body:password},'/unlock');
  const {session}=await response.json();
@@ -155,6 +164,7 @@ async function hash(bytes:ArrayBuffer){
 }
 
 async function localCopy(token:string){
+ if(watchTokenPattern.test(token))return null;
  try{
   const cache=await caches.open('omoide-shared-v1');
   const id=await hash(new TextEncoder().encode(token).buffer);
