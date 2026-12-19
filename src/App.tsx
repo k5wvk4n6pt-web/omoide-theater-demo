@@ -10,7 +10,7 @@ import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateCanvasWidth,name
 import type {Nameplate} from './nameplate';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
-import {clipGainValue,MAX_CLIP_VOLUME} from './audioVolume';
+import {clipGainValue,MAX_CLIP_VOLUME,normalizedClipVolume} from './audioVolume';
 import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
@@ -225,6 +225,9 @@ const blue=useNameplateImage('blue',photos.some(photo=>photo.nameplate?.color===
 const plateImages={pink,blue};
 const preparingPlates=pink===undefined||blue===undefined;
 const [importing,setImporting]=useState(false);
+ const [normalizing,setNormalizing]=useState(false);
+ const [normalizeIds,setNormalizeIds]=useState<string[]|null>(null);
+ const [normalizeNotice,setNormalizeNotice]=useState('');
 const [mixOpen,setMixOpen]=useState(false);
 const [mixVideos,setMixVideos]=useState<VoiceMixClip[]>([]);
 const [mixImage,setMixImage]=useState<File|null>(null);
@@ -830,6 +833,50 @@ function applyTransition(scope:typeof transitionScope,effect:Photo['effect']){
 function applyAll(){if(!current||current.kind==='video')return;setUndoStack(x=>[...x.slice(-19),photos]);setRedoStack([]);setPhotos(p=>p.map(x=>x.kind==='video'?x:({...x,sticker:current.sticker,caption:current.caption,zoom:current.zoom,offsetX:current.offsetX,offsetY:current.offsetY,captionX:current.captionX,captionY:current.captionY,captionFont:current.captionFont,captionColor:current.captionColor,captionSize:current.captionSize,captionWeight:current.captionWeight,captionOutline:current.captionOutline,captionOutlineColor:current.captionOutlineColor,captionBackground:current.captionBackground,captionMotion:current.captionMotion,effect:current.effect,duration:syncRhythm?x.duration:current.duration})))}
 
 const current=photos[selected];
+ const voiceVideos=photos.filter(p=>p.kind==='video'&&p.keepAudio!==false);
+ const defaultVoiceIds=voiceVideos.filter(p=>p.name.includes('メッセージ動画')&&clipGainValue(p.audioVolume)>0).map(p=>p.id);
+ const chosenVoiceIds=new Set(normalizeIds??defaultVoiceIds);
+ const voiceTargets=voiceVideos.filter(p=>chosenVoiceIds.has(p.id));
+ async function normalizeMessageVideos(){
+  if(!voiceTargets.length||normalizing||draftBusy||importing||playing||exporting||viewOnly)return;
+  const before=photos;
+  const targets=[...voiceTargets];
+  setNormalizing(true);setDraftBusy(true);setNormalizeNotice('動画の音量を解析しています…');
+  previewVideo.current?.pause();stopMusic();
+  let context:AudioContext|undefined;
+  const results=new Map<string,number>();
+  let skipped=0,limited=0;
+  try{
+   context=new AudioContext();
+   for(let i=0;i<targets.length;i++){
+    const p=targets[i];
+    if(photosRef.current!==before){setNormalizeNotice('素材や編集内容が変更されたため中止しました。もう一度お試しください。');return;}
+    setNormalizeNotice('音量を解析中… '+(i+1)+' / '+targets.length+'本');
+    // Let the status repaint between files; keep only one decoded video in memory.
+    await new Promise<void>(resolve=>window.setTimeout(resolve,0));
+    try{
+     const source=snapshotBlobs.current.get(p.url)??await (await fetch(p.url)).blob();
+     const audio=await decodeVideoAudio(context,source);
+     const result=normalizedClipVolume(audio,p.trimStart??0,p.duration);
+     if(!result){skipped++;continue}
+     results.set(p.id,result.volume);
+     if(result.limited)limited++;
+    }catch{skipped++}
+   }
+   if(photosRef.current!==before){setNormalizeNotice('素材や編集内容が変更されたため中止しました。もう一度お試しください。');return;}
+   if(results.size){
+    const changed=before.some(p=>results.has(p.id)&&results.get(p.id)!==Math.round(clipGainValue(p.audioVolume)*100));
+    if(changed){
+     setUndoStack(stack=>[...stack.slice(-19),before]);setRedoStack([]);
+     setPhotos(before.map(p=>results.has(p.id)?{...p,audioVolume:results.get(p.id)!}:p));
+     setExportResult(null);
+    }
+    setNormalizeNotice(results.size+'本の音量を調整しました。'+(limited?' '+limited+'本は音割れ防止や音量上限のため調整幅を制限しました。':'')+(skipped?' '+skipped+'本は無音または音声を読み取れず変更していません。':'')+' 個別の音量スライダーで微調整できます。');
+   }else setNormalizeNotice('音声を解析できた動画がありません。無音や非対応の音声形式をご確認ください。');
+  }catch{setNormalizeNotice('音声解析を開始できませんでした。もう一度お試しください。');}
+  finally{if(context&&context.state!=='closed')void context.close().catch(()=>{});setNormalizing(false);setDraftBusy(false)}
+ }
+
 const submitterName=typeof current?.submitterName==='string'&&current.submitterName.trim()
  ?current.submitterName
  :current?.name.match(/^(.+)_(?:小さい頃と今|園生活の写真|メッセージ動画)_[a-f0-9]{8}(?:\s*\(\d+\))?\.(?:jpe?g|mp4|mov|webm)$/i)?.[1];
@@ -1183,7 +1230,7 @@ function selectPreviewScene(index:number){
  setSceneKey(key=>key+1);
 }
 function startPreview(){
- if(!photos.length)return;
+ if(normalizing||!photos.length)return;
  if(playing){seekPreview(previewPosition);return;}
  const position=previewPosition>=total?0:previewPosition;
  const {phase:nextPhase,index:nextIndex,offset}=previewSceneAt(position);
@@ -1261,6 +1308,7 @@ async function saveProject(){
  finally{setDraftBusy(false)}
 }
 function applyStoredProject(draft:StoredProject,targetId:string|null){
+ setNormalizeIds(null);setNormalizeNotice('');
  stopMusic();
  snapshotBlobs.current.clear();
  function restoreUrl(blob:Blob){
@@ -1445,10 +1493,10 @@ async function eraseProject(targetId:string){
 async function copyProject(targetId:string){
  try{await duplicateProject(targetId,id());await refreshProjects();setDraftInfo('作品を複製しました')}catch{setDraftInfo('複製できませんでした')}
 }
-function newProject(){setVideoFade(defaultVideoFade);setPauseBgmDuringVideo(true);setSyncRhythm(false);setBeatCount(8);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
+function newProject(){setNormalizeIds(null);setNormalizeNotice('');setVideoFade(defaultVideoFade);setPauseBgmDuringVideo(true);setSyncRhythm(false);setBeatCount(8);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
 
 async function makeMovie(){
- if(!photos.length||exporting)return;
+ if(!photos.length||exporting||normalizing)return;
  if(opening==='upload'&&!openingMedia||endingStyle==='upload'&&!endingMedia){
   setExportError('オープニングまたはエンディングの画像・動画を選ぶか、「なし」を選んでください。');
   return;
@@ -1580,7 +1628,7 @@ if(openingShare){
  </main>;
 }
 const previewContent=<>
-<div className="previewHeading"><h3>{viewOnly?'卒園ムービー':scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={(analyzing||preparingPlates)&&!playing} onClick={startPreview}>{playing?'■ 停止':preparingPlates?'準備中…':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
+<div className="previewHeading"><h3>{viewOnly?'卒園ムービー':scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={normalizing||(analyzing||preparingPlates)&&!playing} onClick={startPreview}>{playing?'■ 停止':preparingPlates?'準備中…':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
 {playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
   {previousImage&&outgoingImage(previousImage,lastMainPhoto)}
 </div>:null}
@@ -1733,7 +1781,21 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  <button disabled={selected===0} onClick={()=>moveSelected(selected-1)}>← 前へ</button>
  <button disabled={selected===photos.length-1} onClick={()=>moveSelected(selected+1)}>後ろへ →</button>
  <button disabled={selected===photos.length-1} onClick={()=>moveSelected(photos.length-1)}>最後へ</button>
- {submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{current&&<div className="editor">
+ {submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{voiceVideos.length>0&&<details className="designBox">
+ <summary><strong>メッセージ動画の音量を一括調整</strong></summary>
+ <p className="note">声の大きさに合わせて選んだ動画の音量を揃えます。BGMとその他の素材は変わりません。</p>
+ <button type="button" className="primary" disabled={normalizing||draftBusy||importing||playing||exporting||!voiceTargets.length} onClick={()=>void normalizeMessageVideos()}>{normalizing?'音量を解析中…':'音量を自動で揃える（'+voiceTargets.length+'本）'}</button>
+ <details>
+  <summary>対象動画を確認・変更（{voiceTargets.length}本）</summary>
+  <div className="actions"><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds(null);setNormalizeNotice('')}}>提出メッセージ動画を選択</button><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds([]);setNormalizeNotice('')}}>選択を解除</button></div>
+  <div style={{maxHeight:240,overflowY:'auto'}}>
+   {voiceVideos.map(p=><label key={p.id} style={{display:"flex",alignItems:"center",gap:8,overflowWrap:"anywhere"}}><input type="checkbox" style={{width:"auto",flexShrink:0}} disabled={normalizing} checked={chosenVoiceIds.has(p.id)} onChange={e=>{setNormalizeNotice('');setNormalizeIds([...voiceTargets.filter(x=>x.id!==p.id).map(x=>x.id),...(e.currentTarget.checked?[p.id]:[])])}}/><span>{photos.indexOf(p)+1}番　{p.submitterName??p.name}（{Math.round(clipGainValue(p.audioVolume)*100)}%）</span></label>)}
+  </div>
+  <p className="note">直接追加したメッセージ動画は、ここでチェックを付けてください。</p>
+ </details>
+ {normalizeNotice&&<p className="note" role="status">{normalizeNotice}</p>}
+ </details>}
+{current&&<div className="editor">
 {current.kind!=='video'?<h3>選択中の写真：{selected+1}番目</h3>:null}
 
 {trimming?<div className="photoToolPanel videoTrim">
