@@ -247,7 +247,7 @@ const [projectId,setProjectId]=useState<string|null>(null);
 const snapshotBlobs=useRef(new Map<string,Blob>());
  const [localSaveSignature,setLocalSaveSignature]=useState<string|null>(null);
  const [sharedSaveSignature,setSharedSaveSignature]=useState<string|null>(null);
- const pendingSaveBaseline=useRef<{source:'new'|'local'|'shared';targetId:string|null}|null>(null);
+ const pendingSaveBaseline=useRef<{source:'new'|'local'|'shared';targetId:string|null;paired?:boolean}|null>(null);
 const [shared,setShared]=useState<{token:string;etag:string}|null>(null);
 const [shareNotice,setShareNotice]=useState('');
 const [shareConflict,setShareConflict]=useState(false);
@@ -1383,9 +1383,10 @@ function scheduleMusic(position:number){
    setLocalSaveSignature(saveSignature);setSharedSaveSignature(saveSignature);
   }else if(baseline.source==='local'){
    setLocalSaveSignature(saveSignature);
+   if(baseline.paired)setSharedSaveSignature(saveSignature);
   }else{
    setSharedSaveSignature(saveSignature);
-   if(baseline.targetId===null)setLocalSaveSignature(saveSignature);
+   if(baseline.targetId===null||baseline.paired)setLocalSaveSignature(saveSignature);
   }
  });
  async function snapshotProject():Promise<StoredProject>{
@@ -1422,8 +1423,8 @@ async function saveProject(){
  }catch(e){setDraftInfo('保存できませんでした。端末の空き容量やプライベートブラウズ設定をご確認ください。'+(e instanceof Error?' '+e.message:''))}
  finally{setDraftBusy(false)}
 }
-function applyStoredProject(draft:StoredProject,targetId:string|null,source:'local'|'shared'){
-  pendingSaveBaseline.current={source,targetId};
+function applyStoredProject(draft:StoredProject,targetId:string|null,source:'local'|'shared',paired=false){
+  pendingSaveBaseline.current={source,targetId,paired};
  setNormalizeIds(null);setNormalizeNotice('');
  stopMusic();
  snapshotBlobs.current.clear();
@@ -1461,7 +1462,7 @@ async function restoreProject(targetId:string){
  if(draftBusy)return;setDraftBusy(true);setDraftInfo('読み込み中…');
  try{
   const draft=await loadProject(targetId);if(!draft){setDraftInfo('保存された作品がありません');return}
-  applyStoredProject(draft,targetId,'local');
+  applyStoredProject(draft,targetId,'local',!!shared&&targetId===projectId&&localSaveSignature!==null&&localSaveSignature===sharedSaveSignature);
   if(!shared&&!viewOnly&&!pendingShareToken.current)trackUsage('resume');
   setDraftInfo('保存した作品を開きました');
  }catch(e){setDraftInfo('読み込めませんでした。'+(e instanceof Error?' '+e.message:''))}
@@ -1505,7 +1506,7 @@ async function reloadShared(){
  setDraftBusy(true);setShareNotice('共有作品を読み込み中…');
  try {
   const {project,etag}=await loadSharedProject(shared.token);
-  applyStoredProject(project,projectId,'shared');
+  applyStoredProject(project,projectId,'shared',etag===shared.etag&&localSaveSignature!==null&&localSaveSignature===sharedSaveSignature);
   setShared({...shared,etag});setShareConflict(false);
   setShareNotice('共有先の最新版を開きました。');
  }catch(error){
