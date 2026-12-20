@@ -31,11 +31,23 @@ export function trackOpen(){
 
 type UsagePage='home'|'create'|'shared'|'watch';
 let lastPage:UsagePage|undefined;
-// Only a fresh, one-use event ID is sent. No browser ID, link, or project data.
+// One-use event ID and a coarse, page-specific anonymous count bucket; no project data or persistent unique identifier.
 export function trackPage(page:UsagePage){
  try{
   if(disabled||lastPage===page)return;
   lastPage=page;
-  void fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'page',page,event:crypto.randomUUID()}),keepalive:true,credentials:'omit',referrerPolicy:'no-referrer'}).catch(()=>{});
+  const slotKey='omoide-interest-slot-v1-'+page;
+  const old=localStorage.getItem(slotKey),returning=old!==null;
+  const parsed=old===null?-1:Number(old);
+  const slot=Number.isInteger(parsed)&&parsed>=0&&parsed<4096?parsed:crypto.getRandomValues(new Uint16Array(1))[0]%4096;
+  localStorage.setItem(slotKey,String(slot));
+  void fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'page',page,slot,returning,event:crypto.randomUUID()}),keepalive:true,credentials:'omit',referrerPolicy:'no-referrer'}).catch(()=>{});
+ }catch{}
+}
+
+export function trackWatch(action:'start'|'complete'){
+ try{
+  if(disabled||!window.location.hash.startsWith('#watch='))return;
+  void fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'watch',action,event:crypto.randomUUID()}),keepalive:true,credentials:'omit',referrerPolicy:'no-referrer'}).catch(()=>{});
  }catch{}
 }

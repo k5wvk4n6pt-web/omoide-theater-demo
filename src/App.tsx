@@ -1,5 +1,5 @@
 import {useScreenWakeLock} from './screenWakeLock';
-import {trackUsage,trackOpen,trackPage} from './usageAnalytics';
+import {trackUsage,trackOpen,trackPage,trackWatch} from './usageAnalytics';
 import {toneFilter, type MediaTone} from './mediaTone';
 import {defaultVideoFade, readVideoFade, videoBgmLevel} from './videoBgm';
 import {alignPhotos,analyzeSong,sceneFadeSeconds,fadeLength,readBeatCount,type BeatCount} from './rhythm';
@@ -606,6 +606,7 @@ const positionLabel=(seconds:number)=>{
 };
 const switchAt=(m:MusicSwitch)=>m.anchor==='photo'&&m.photoId?sceneStarts[Math.max(0,photos.findIndex(p=>p.id===m.photoId))]:m.start;
 const previewEpoch=useRef(0);
+const watchAttempt=useRef<{started:boolean;fromBeginning:boolean}|null>(null);
 const lastVideoKey=useRef<number|null>(null);
 const orderedSwitches=[...musicSwitches].sort((a,b)=>switchAt(a)-switchAt(b));
 // Rebuild pending track switches when editing changes the movie timeline.
@@ -623,6 +624,9 @@ useEffect(()=>{
 useEffect(()=>{
 if(!playing||photos.length===0)return;
 if(playingVideo&&previewVideoScene!==sceneKey)return;
+if(viewOnly&&watchAttempt.current&&!watchAttempt.current.started){
+ watchAttempt.current.started=true;trackWatch('start');
+}
 const seconds=phase==='intro'?intro:phase==='outro'?outro:sceneDurations[playIndex];
 const offset=phase==='photos'?Math.max(sceneOffset,videoLeads[playIndex]??0):phase==='outro'?Math.max(sceneOffset,endingLead):sceneOffset;
 const sceneStart=phase==='intro'?0:phase==='outro'?outroStart:sceneStarts[playIndex];
@@ -653,7 +657,10 @@ const timer=window.setTimeout(()=>{
  else if(phase==='photos'&&outro>0){
   setPhase('outro');
  }
- else{setPlaying(false);setPhase('intro');setPlayIndex(0);setPreviewPosition(0)}
+ else{
+  if(viewOnly&&watchAttempt.current?.started&&watchAttempt.current.fromBeginning)trackWatch('complete');
+  watchAttempt.current=null;setPlaying(false);setPhase('intro');setPlayIndex(0);setPreviewPosition(0)
+ }
  setSceneKey(k=>k+1);
 },Math.max(0,startedAt+(seconds-offset)*1000-performance.now()));
 return()=>{window.clearTimeout(timer);window.clearInterval(progress)};
@@ -1309,6 +1316,7 @@ useEffect(()=>{
 useEffect(()=>{setSubtitleTime(playing?Math.max(0,sceneOffset-(videoLeads[playIndex]??0)):0)},[playIndex,selected,sceneKey]);
 useEffect(()=>{if(!playing||phase!=='photos'||(photos[playIndex]?.kind==='video'&&previewVideoScene!==sceneKey))return;const start=performance.now();const timer=window.setInterval(()=>setSubtitleTime(Math.min(computed[playIndex]??5,Math.max(0,sceneOffset-(videoLeads[playIndex]??0))+(performance.now()-start)/1000)),100);return()=>clearInterval(timer)},[playing,phase,playIndex,sceneKey,previewVideoScene,sceneOffset]);
 function seekPreview(position:number){
+ watchAttempt.current=null;
  setScrubbing(true);
  setPlaying(false);
  stopMusic();
@@ -1331,6 +1339,7 @@ function startPreview(){
  if(playing){seekPreview(previewPosition);return;}
  singlePreviewRange.current=null;setSinglePreviewPlaying(false);
  const position=previewPosition>=total?0:previewPosition;
+ watchAttempt.current=viewOnly?{started:false,fromBeginning:position<=.05}:null;
  const {phase:nextPhase,index:nextIndex,offset}=previewSceneAt(position);
  const card=nextPhase==='intro'?openingClip:nextPhase==='outro'?endingClip:null;
  const clip=nextPhase==='photos'?photos[nextIndex]:card;
@@ -1430,6 +1439,7 @@ async function saveProject(){
  finally{setDraftBusy(false)}
 }
 function applyStoredProject(draft:StoredProject,targetId:string|null,source:'local'|'shared',paired=false){
+  watchAttempt.current=null;
   pendingSaveBaseline.current={source,targetId,paired};
  setNormalizeIds(null);setNormalizeNotice('');
  stopMusic();
