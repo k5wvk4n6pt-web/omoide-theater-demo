@@ -22,6 +22,7 @@ import {PasswordRequired,unlockProject,loadSharedProject,loadWatchProject,type W
 type CardSide='opening'|'ending';
 type CardMedia={id:string;name:string;kind:'image'|'video';url:string;duration:number;effect:'none'};
 const cardFileId=(side:CardSide)=>'title-card:'+side;
+const compactMediaButton:CSSProperties={flex:'1 1 0',minWidth:0,minHeight:44,padding:'9px 3px',fontSize:'clamp(12px,3.5vw,16px)',lineHeight:1.3,whiteSpace:'nowrap',borderRadius:12};
 const defaultPhotoDuration=3;
 
 type SubtitleCue={id:string;text:string;start:number;end:number};
@@ -1961,16 +1962,16 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
     </div>
   </div>
   {projects.length>0?<div className="draftBox"><h3>📁 保存した作品（{projects.length}件）</h3><div className="projectList">{projects.map(p=><div className="projectCard" key={p.id}>{thumbUrls[p.id]?<img src={thumbUrls[p.id]} alt="作品の表紙"/>:<div className="projectFallback">🎬</div>}<div className="projectDetail"><strong>{p.title}</strong><small>{p.photoCount}枚 · {new Date(p.savedAt).toLocaleString('ja-JP')}</small><div className="projectButtons"><button onClick={()=>restoreProject(p.id)} disabled={draftBusy}>編集する</button><button onClick={()=>copyProject(p.id)} disabled={draftBusy}>複製</button><button onClick={()=>eraseProject(p.id)} disabled={draftBusy}>削除</button></div></div></div>)}</div></div>:null}{draftInfo?<p className="note" role="status">{draftInfo}</p>:null}</section>:null}
-{step==='edit'?<section className="panel"><div className="sectionHeading"><h2>ムービーを作成</h2></div><nav className="editSteps illustratedEditSteps" aria-label="編集の手順">{([['opening','① オープニング'],['main','② 本編'],['ending','③ エンディング'],['finish','④ 完成・保存']] as const).map(([key,label])=><button key={key} className={editPage===key?'active':''} aria-label={label} data-step={key} aria-current={editPage===key?'step':undefined} onClick={()=>{setPlaying(false);setScrubbing(false);setEditPage(key)}}><img src={editorArtwork} alt="" width={1536} height={1024}/></button>)}</nav>{editPage!=='opening'?<div className="actions" role="group" aria-label="写真・動画の追加">
-<label className={'mediaPicker'+(photos.length===0?' primary':'')}>
- ＋ 写真を追加する
- <input type="file" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp" multiple disabled={importing||draftBusy} onChange={importSelectedMedia}/>
+{step==='edit'?<section className="panel"><div className="sectionHeading"><h2>ムービーを作成</h2></div><nav className="editSteps illustratedEditSteps" aria-label="編集の手順">{([['opening','① オープニング'],['main','② 本編'],['ending','③ エンディング'],['finish','④ 完成・保存']] as const).map(([key,label])=><button key={key} className={editPage===key?'active':''} aria-label={label} data-step={key} aria-current={editPage===key?'step':undefined} onClick={()=>{setPlaying(false);setScrubbing(false);setEditPage(key)}}><img src={editorArtwork} alt="" width={1536} height={1024}/></button>)}</nav>{editPage!=='opening'?<div className="actions" style={{flexWrap:'nowrap',gap:6}} role="group" aria-label="写真・動画の追加">
+<label className={'mediaPicker'+(photos.length===0?' primary':'')} style={compactMediaButton}>
+ ＋写真
+ <input aria-label="写真を追加する" type="file" accept="image/*,.jpg,.jpeg,.png,.heic,.heif,.webp" multiple disabled={importing||draftBusy} onChange={importSelectedMedia}/>
 </label>
-<label className="mediaPicker">
- ＋ 動画を追加する
- <input type="file" accept="video/*,.mov,.mp4,.m4v,.webm" multiple disabled={importing||draftBusy} onChange={importSelectedMedia}/>
+<label className="mediaPicker" style={compactMediaButton}>
+ ＋動画
+ <input aria-label="動画を追加する" type="file" accept="video/*,.mov,.mp4,.m4v,.webm" multiple disabled={importing||draftBusy} onChange={importSelectedMedia}/>
 </label>
-{editPage==='main'?<button type="button" disabled={importing||draftBusy} aria-expanded={mixOpen} onClick={()=>{setMixOpen(!mixOpen);setMixNotice('')}}>＋ 動画の音声を合成する</button>:null}
+{editPage==='main'?<button type="button" style={compactMediaButton} aria-label="動画の音声を合成する" disabled={importing||draftBusy} aria-expanded={mixOpen} onClick={()=>{setMixOpen(!mixOpen);setMixNotice('')}}>＋音声合成</button>:null}
 </div>:null}<p className="note" role="status" hidden={!importNotice}>{importNotice}</p>
 {editPage==='main'&&mixOpen?<section className="designBox">
  <h3>動画の音声を合成</h3>
