@@ -12,7 +12,7 @@ import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateCanvasWidth,name
 import type {Nameplate} from './nameplate';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
-import {clipGainValue,MAX_CLIP_VOLUME,MAX_NORMALIZED_CLIP_VOLUME,MAX_LOCKED_CLIP_VOLUME,normalizedClipVolume,createVoiceDynamics} from './audioVolume';
+import {clipGainValue,MAX_CLIP_VOLUME,MAX_NORMALIZED_CLIP_VOLUME,MAX_LOCKED_CLIP_VOLUME,normalizedClipVolume,createVoiceDynamics,measureClipVolumeChange} from './audioVolume';
 import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
@@ -854,6 +854,24 @@ function applyTransition(scope:typeof transitionScope,effect:Photo['effect']){
 function applyAll(){if(!current||current.kind==='video')return;setUndoStack(x=>[...x.slice(-19),photos]);setRedoStack([]);setPhotos(p=>p.map(x=>x.kind==='video'?x:({...x,sticker:current.sticker,caption:current.caption,zoom:current.zoom,offsetX:current.offsetX,offsetY:current.offsetY,captionX:current.captionX,captionY:current.captionY,captionFont:current.captionFont,captionColor:current.captionColor,captionSize:current.captionSize,captionWeight:current.captionWeight,captionOutline:current.captionOutline,captionOutlineColor:current.captionOutlineColor,captionBackground:current.captionBackground,captionMotion:current.captionMotion,effect:current.effect,duration:syncRhythm?x.duration:current.duration})))}
 
 const current=photos[selected];
+ const [volumeComparison,setVolumeComparison]=useState<{key:string;loading:boolean;message:string}|null>(null);
+ const volumeComparisonKey=current?JSON.stringify([current.id,current.url,current.audioVolume,current.audioNormalized,current.keepAudio,current.trimStart,current.duration]):'';
+ async function compareSelectedVolume(){
+  if(!current||current.kind!=='video'||playing||singlePreviewPlaying||volumeComparison?.loading)return;
+  const clip=current,key=volumeComparisonKey;
+  setVolumeComparison({key,loading:true,message:'音量を測定中…'});
+  let context:AudioContext|undefined;
+  try{
+   context=new AudioContext();
+   const blob=snapshotBlobs.current.get(clip.url)??await (await fetch(clip.url)).blob();
+   const audio=await decodeVideoAudio(context,blob);
+   const r=await measureClipVolumeChange(audio,clip.trimStart??0,clip.duration,clip.keepAudio===false?0:clipGainValue(clip.audioVolume),clip.audioNormalized===true);
+   const fmt=(n:number)=>n.toFixed(1);
+   setVolumeComparison({key,loading:false,message:'元の音量 '+fmt(r.original)+' dBFS → 調整後 '+fmt(r.adjusted)+' dBFS（'+(r.delta>=0?'+':'')+fmt(r.delta)+' dB）'+(clip.duration>30?'　冒頭30秒の平均。':'　選択範囲の平均。')});
+  }catch{setVolumeComparison({key,loading:false,message:'音量を測定できませんでした。音声形式をご確認ください。'});}
+  finally{if(context&&context.state!=='closed')void context.close().catch(()=>{});}
+ }
+
  const voiceVideos=photos.filter(p=>p.kind==='video'&&p.keepAudio!==false);
  const defaultVoiceIds=voiceVideos.filter(p=>p.name.includes('メッセージ動画')&&clipGainValue(p.audioVolume)>0).map(p=>p.id);
  const chosenVoiceIds=new Set(normalizeIds??defaultVoiceIds);
@@ -928,23 +946,44 @@ function finishTrimPreview(video:HTMLVideoElement){
  setSinglePreviewPlaying(false);
  try{video.currentTime=range.start}catch{}
 }
-function previewTrim(){
+async function previewTrim(){
  const video=previewVideo.current;
  if(!video||playing||scrubbing||previewMedia?.kind!=='video')return;
- if(!video.paused&&singlePreviewRange.current){video.pause();return;}
+ if(singlePreviewRange.current){
+  singlePreviewRange.current=null;setSinglePreviewPlaying(false);
+  video.pause();releaseClipContext();return;
+ }
  setTrimPreviewError('');
- video.pause();
  const start=visibleCard?0:activePhoto?.trimStart??0;
- const end=start+previewMedia.duration;
- singlePreviewRange.current={url:previewMedia.url,start,end};
- setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true);
+ const range={url:previewMedia.url,start,end:start+previewMedia.duration};
+ const volume=visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume;
+ const normalized=!visibleCard&&activePhoto?.audioNormalized===true;
+ const level=clipGainValue(volume);
+ const adjusted=level>0&&(normalized||level!==1);
+ video.pause();
+ singlePreviewRange.current=range;
+ setSinglePreviewPlaying(true);
+ const valid=()=>singlePreviewRange.current===range&&previewVideo.current===video&&video.src===range.url;
  try{
+  const ready=setPreviewClipVolume(volume,true,normalized);
+  if(adjusted){
+   const graph=previewClipAudio.current;
+   if(!graph)throw Error('音量調整を準備できませんでした。');
+   const resumed=graph.context.state==='running'?Promise.resolve():graph.context.resume();
+   await Promise.all([ready,resumed]);
+   if(!valid())return;
+   if(previewClipAudio.current!==graph||graph.clip?.url!==range.url||!graph.clip.buffer||graph.context.state!=='running')throw Error('調整後の音声を準備できませんでした。');
+   video.muted=true;
+  }
+  if(!valid()){if(singlePreviewRange.current===range){singlePreviewRange.current=null;setSinglePreviewPlaying(false);}return;}
   video.currentTime=start;
-  void video.play().catch(error=>{
-   singlePreviewRange.current=null;setSinglePreviewPlaying(false);
-   if(error?.name!=='AbortError')setTrimPreviewError('選んだ動画を再生できませんでした。');
-  });
- }catch{singlePreviewRange.current=null;setSinglePreviewPlaying(false);setTrimPreviewError('選んだ動画を再生できませんでした。');}
+  await video.play();
+ }catch(error){
+  if(singlePreviewRange.current!==range)return;
+  singlePreviewRange.current=null;setSinglePreviewPlaying(false);
+  releaseClipContext();
+  if(!(error instanceof DOMException&&error.name==='AbortError'))setTrimPreviewError(error instanceof Error?error.message:'選んだ動画を再生できませんでした。');
+ }
 }
 function resumeBlockedPreview(){
  const video=previewVideo.current;
@@ -1879,7 +1918,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
   if(activePhoto?.id===current.id)setPreviewClipVolume(current.keepAudio===false?0:audioVolume,true,current.audioNormalized===true);
   update(selected,{audioVolume});
  }}/>
-</label><label className="inlineOption"><input type="checkbox" checked={current.audioVolumeLocked===true} disabled={normalizing||draftBusy||exporting||playing} onChange={e=>{update(selected,{audioVolumeLocked:e.currentTarget.checked});setNormalizeNotice('')}}/> この動画の音量を固定（一括調整から除外）</label></>:null}
+</label><label className="inlineOption"><input type="checkbox" checked={current.audioVolumeLocked===true} disabled={normalizing||draftBusy||exporting||playing} onChange={e=>{update(selected,{audioVolumeLocked:e.currentTarget.checked});setNormalizeNotice('')}}/> この動画の音量を固定（一括調整から除外）</label><button type="button" className="small" disabled={normalizing||draftBusy||exporting||playing||singlePreviewPlaying||volumeComparison?.loading===true} onClick={()=>void compareSelectedVolume()}>調整前・調整後の音量を比較</button>{volumeComparison?.key===volumeComparisonKey?<p className="note" role="status">{volumeComparison.message}</p>:null}</>:null}
 <div className="photoToolGrid">{([['text','T','文字'],['subtitles','▤','字幕'],['sticker','☺','スタンプ'],['transition','⇄','切り替え'],['duration','◷','表示時間'],['position','⛶','拡大・移動'],['apply','▢','一括適用'],['nameplate','名','ネームプレート']] as const).map(([key,icon,label])=><button key={key} className={editTool===key?'chosen':''} onClick={()=>{setScrubbing(false);if(key==='transition'){setTransitionScope('one');setTransitionChoice(current.effect);setTransitionNotice('')}setEditTool(editTool===key?null:key)}}><span>{icon}</span><small>{key==='duration'&&current.kind==='video'?'トリミング':label}</small></button>)}</div>
 <label className="pageBgmOption"><input type="checkbox" checked={current.pauseBgm===true} onChange={e=>update(selected,{pauseBgm:e.currentTarget.checked})}/> このページではBGMを止める</label>
 <div className="actions"><button className="danger" disabled={importing||draftBusy||exporting} onClick={()=>remove(selected)}>削除</button></div>{!syncRhythm&&editTool!=='duration'&&mode==='photo'&&current.kind!=='video'&&<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/></label>}</div>}</>:null}

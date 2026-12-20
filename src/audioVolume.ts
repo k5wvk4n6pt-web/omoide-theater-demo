@@ -75,3 +75,30 @@ export function createVoiceDynamics(context:BaseAudioContext){
  compressor.connect(limiter);
  return {compressor,limiter};
 }
+
+// Measure the same gain and peak protection as playback, without changing the clip.
+export async function measureClipVolumeChange(audio:AudioBuffer,start:number,duration:number,gainValue:number,normalized:boolean){
+ const seconds=Math.min(30,duration,audio.duration-start);
+ if(!Number.isFinite(seconds)||seconds<=0)throw Error('No audio range');
+ const rate=audio.sampleRate;
+ const channels=Math.min(2,audio.numberOfChannels);
+ const offline=new OfflineAudioContext(channels,Math.max(1,Math.floor(seconds*rate)),rate);
+ const source=offline.createBufferSource();source.buffer=audio;
+ const gain=offline.createGain();gain.gain.value=gainValue;source.connect(gain);
+ if(normalized){const dynamics=createVoiceDynamics(offline);gain.connect(dynamics.compressor);dynamics.limiter.connect(offline.destination);}
+ else gain.connect(offline.destination);
+ source.start(0,start,seconds);
+ const output=await offline.startRendering();
+ function db(buffer:AudioBuffer,offset:number,length:number){
+  const first=Math.max(0,Math.floor(offset*buffer.sampleRate));
+  const last=Math.min(buffer.length,first+Math.floor(length*buffer.sampleRate));
+  let energy=0,count=0;
+  for(let c=0;c<Math.min(channels,buffer.numberOfChannels);c++){
+   const samples=buffer.getChannelData(c);
+   for(let i=first;i<last;i++){energy+=samples[i]*samples[i];count++;}
+  }
+  return 20*Math.log10(Math.max(0.000001,Math.sqrt(energy/Math.max(1,count))));
+ }
+ const original=db(audio,start,seconds),adjusted=db(output,0,seconds);
+ return {original,adjusted,delta:adjusted-original};
+}
