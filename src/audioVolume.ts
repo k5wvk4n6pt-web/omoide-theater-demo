@@ -1,6 +1,6 @@
 export const MAX_CLIP_VOLUME=300;
 export const MAX_NORMALIZED_CLIP_VOLUME=3000;
-export const MAX_LOCKED_CLIP_VOLUME=6000;
+export const MAX_LOCKED_CLIP_VOLUME=10000;
 // Automatic matching retains its previous limit; extra gain is a per-clip manual choice.
 const MAX_AUTO_NORMALIZED_CLIP_VOLUME=1200;
 
