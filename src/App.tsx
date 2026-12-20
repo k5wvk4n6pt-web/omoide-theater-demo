@@ -317,6 +317,16 @@ const [step,setStep]=useState<'home'|'edit'>('home');
 const [selected,setSelected]=useState(0);
 const [jumpNumber,setJumpNumber]=useState('');
 const [jumpNotice,setJumpNotice]=useState('');
+// Locate sections from the saved material names/captions rather than page numbers,
+// so add/remove/reorder operations never leave stale jump destinations.
+const sectionJumps=useMemo(()=>{
+ const text=(photo:Photo)=>[photo.name,photo.caption].filter(Boolean).join(' ').normalize('NFKC');
+ const growth=photos.findIndex(photo=>photo.kind!=='video'&&/(成長アルバム|成長の記録|成長写真|小さい頃と今)/.test(text(photo)));
+ const events=photos.findIndex(photo=>photo.kind!=='video'&&/(行事写真|園生活の写真|たのしい思い出|楽しい思い出)/.test(text(photo)));
+ const namedVideo=photos.findIndex(photo=>photo.kind==='video'&&/(メッセージ動画|動画メッセージ)/.test(text(photo)));
+ const video=namedVideo>=0?namedVideo:photos.findIndex(photo=>photo.kind==='video');
+ return [{label:'成長写真',index:growth},{label:'行事写真',index:events},{label:'動画メッセージ',index:video}];
+},[photos]);
 const [transitionScope,setTransitionScope]=useState<'one'|'all'|'chosen'>('one');
 const [transitionTargets,setTransitionTargets]=useState<string[]>([]);
 const [transitionChoice,setTransitionChoice]=useState<Photo['effect']>('fade');
@@ -2009,7 +2019,9 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  <label style={{display:'flex',alignItems:'center',gap:'6px',margin:0,fontSize:'14px'}}>番号<input aria-label="移動先の素材番号" inputMode="numeric" type="text" placeholder={String(selected+1)} value={jumpNumber} maxLength={String(photos.length).length+2} style={{width:'5rem',margin:0,textAlign:'center',padding:'10px 8px'}} onChange={e=>{setJumpNumber(e.currentTarget.value);setJumpNotice('')}} disabled={normalizing||draftBusy||importing||exporting}/></label>
  <button type="submit" disabled={normalizing||draftBusy||importing||exporting}>移動</button><span className="note" style={{marginLeft:'auto'}}>選択中 {selected+1} / {photos.length}</span>
  {jumpNotice?<p className="note" role="status" style={{width:'100%',margin:0}}>{jumpNotice}</p>:null}
- </form>:null}<div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} aria-current={selected===i?'true':undefined} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:i===0?
+ </form>:null}{photos.length>0?<div className="actions" role="group" aria-label="素材の種類へ移動" style={{flexWrap:'nowrap',gap:6,margin:'0 0 8px'}}>
+  {sectionJumps.map(({label,index})=><button key={label} type="button" style={compactMediaButton} disabled={index<0||normalizing||draftBusy||importing||exporting} aria-label={index<0?label+'の位置が未確認':label+'へ移動（'+(index+1)+'番目）'} onClick={()=>{selectPreviewScene(index);revealThumbnail(index);setJumpNumber('');setJumpNotice('')}}>{label}</button>)}
+ </div>:null}<div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} aria-current={selected===i?'true':undefined} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:i===0?
  <img src={p.url} alt={p.name} loading="eager" decoding="sync"/>:
  <PhotoThumbnail key={p.url} url={p.url} name={p.name} nearby={Math.abs(i-selected)<=1}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え">
  <button disabled={selected===0} onClick={()=>moveSelected(0)}>最初へ</button>
