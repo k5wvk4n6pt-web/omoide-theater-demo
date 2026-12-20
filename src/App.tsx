@@ -294,6 +294,7 @@ const [sceneOffset,setSceneOffset]=useState(0);
 const [playIndex,setPlayIndex]=useState(0);
 const [phase,setPhase]=useState<'intro'|'photos'|'outro'>('intro');
 const [sceneKey,setSceneKey]=useState(0);
+const [settledPhotoScene,setSettledPhotoScene]=useState<number|null>(null);
 const [subtitleTime,setSubtitleTime]=useState(0);
 const previewVideo=useRef<HTMLVideoElement|null>(null);
 const previewClipAudio=useRef<{context:AudioContext;gain:GainNode;normalized:boolean;dynamics?:ReturnType<typeof createVoiceDynamics>;clip?:{url:string;buffer?:AudioBuffer;ready?:Promise<void>};source?:AudioBufferSourceNode}|null>(null);
@@ -976,7 +977,8 @@ const scrubVideoTime=scrubScene&&previewMedia?.kind==='video'?(visibleCard?0:act
 const chosenTransition=activePhoto?.effect==='random'?['fade','wipe','circle','blur'][playIndex%4]:activePhoto?.effect;
 const hasOpeningArtwork=opening==='fuji_graduation'||opening==='album'||openingClip?.kind==='image';
 const transitionEffect=chosenTransition==='circle'&&playIndex===0&&intro===0?'none':chosenTransition;
-const showTransitionUnderlay=['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(transitionEffect??'');
+const photoTransitionSettled=settledPhotoScene===sceneKey;
+const showTransitionUnderlay=!photoTransitionSettled&&['fade','wipe','slideUp','circle','blinds','mosaic','heart','curtain'].includes(transitionEffect??'');
 const lastMainPhoto=photos[photos.length-1];
 
 const visibleNameplate=!titleCardStill&&!visibleCard&&(!playing||phase==='photos')?activePhoto?.nameplate:undefined;
@@ -1688,10 +1690,10 @@ const previewContent=<>
 </div>
 {previewLayers.map(({photo,role})=>{
  if(role==='previous')return outgoingImage(photo.url,photo,photo.id);
- if(role==='next')return <div key={photo.id} className="scenePhoto" aria-hidden="true" style={{opacity:0,pointerEvents:'none'}}>
+ if(role==='next')return <div key={photo.id} className="scenePhoto" aria-hidden="true" style={{visibility:'hidden',pointerEvents:'none'}}>
   <img src={photo.url} alt="" onLoad={event=>{void event.currentTarget.decode().catch(()=>{})}}/>
  </div>;
- return <div key={photo.id} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={photo.url} alt="選択中の写真" style={{filter:toneFilter(photo),transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)'}} /></div>;
+ return <div key={photo.id} onAnimationEnd={event=>{if(event.target===event.currentTarget&&['trCross','trWipe','trUp','trCircle','trFlash','trBlur'].includes(event.animationName))setSettledPhotoScene(sceneKey)}} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'&&!photoTransitionSettled?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={photo.url} alt="選択中の写真" style={{filter:toneFilter(photo),transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)'}} /></div>;
 })}
 {!titleCardStill&&!visibleCard&&!activePhoto&&<span>{viewOnly?'ムービーに素材がありません':'上のボタンから写真や動画を追加できます'}</span>}
 {visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
