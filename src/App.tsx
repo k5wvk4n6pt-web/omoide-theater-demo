@@ -2008,7 +2008,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
 <section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}>{previewContent}
-{editPage==='main'?<><h3>写真の並び順</h3>{photos.length>0?<form aria-label="番号で素材を選択" noValidate style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:'8px',margin:'0 0 8px'}} onSubmit={e=>{
+{editPage==='main'?<>{photos.length>0?<form aria-label="番号で素材を選択" noValidate style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:'8px',margin:'0 0 8px'}} onSubmit={e=>{
  e.preventDefault();
  const number=Number(jumpNumber.trim().replace(/[０-９]/g,c=>String(c.charCodeAt(0)-0xFF10)));
  if(!jumpNumber.trim()||!Number.isInteger(number)||number<1||number>photos.length){setJumpNotice('1〜'+photos.length+'の番号を入力してください。');return}
