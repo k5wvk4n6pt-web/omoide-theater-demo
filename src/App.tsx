@@ -12,7 +12,7 @@ import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateCanvasWidth,name
 import type {Nameplate} from './nameplate';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
-import {clipGainValue,MAX_CLIP_VOLUME,MAX_NORMALIZED_CLIP_VOLUME,normalizedClipVolume,createVoiceDynamics} from './audioVolume';
+import {clipGainValue,MAX_CLIP_VOLUME,MAX_NORMALIZED_CLIP_VOLUME,MAX_LOCKED_CLIP_VOLUME,normalizedClipVolume,createVoiceDynamics} from './audioVolume';
 import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
@@ -1874,7 +1874,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {editTool==='apply'?current.kind==='video'?<p className="note">一括適用する写真を選んでください。</p>:<><p className="note">選択中の写真の設定を全写真にコピーします。</p><button onClick={applyAll}>全写真に適用する</button></>:null}
 </div>:null}
 {current.kind==='video'?<><label>この動画の音量：{Math.round(clipGainValue(current.audioVolume)*100)}%{current.audioNormalized?'（自動調整・音量安定化ON）':''}
- <input type="range" min="0" max={current.audioNormalized?MAX_NORMALIZED_CLIP_VOLUME:MAX_CLIP_VOLUME} step="1" value={Math.round(clipGainValue(current.audioVolume)*100)} disabled={playing} onChange={e=>{
+ <input type="range" min="0" max={Math.max(Math.round(clipGainValue(current.audioVolume)*100),current.audioNormalized?(current.audioVolumeLocked?MAX_LOCKED_CLIP_VOLUME:MAX_NORMALIZED_CLIP_VOLUME):MAX_CLIP_VOLUME)} step="1" value={Math.round(clipGainValue(current.audioVolume)*100)} disabled={playing} onChange={e=>{
   const audioVolume=Number(e.currentTarget.value);
   if(activePhoto?.id===current.id)setPreviewClipVolume(current.keepAudio===false?0:audioVolume,true,current.audioNormalized===true);
   update(selected,{audioVolume});

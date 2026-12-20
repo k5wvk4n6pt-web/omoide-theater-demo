@@ -1,10 +1,11 @@
 export const MAX_CLIP_VOLUME=300;
 export const MAX_NORMALIZED_CLIP_VOLUME=3000;
+export const MAX_LOCKED_CLIP_VOLUME=6000;
 // Automatic matching retains its previous limit; extra gain is a per-clip manual choice.
 const MAX_AUTO_NORMALIZED_CLIP_VOLUME=1200;
 
 export function clipGainValue(volume:unknown):number {
- return typeof volume==='number'&&Number.isFinite(volume)?Math.max(0,Math.min(MAX_NORMALIZED_CLIP_VOLUME,volume))/100:1;
+ return typeof volume==='number'&&Number.isFinite(volume)?Math.max(0,Math.min(MAX_LOCKED_CLIP_VOLUME,volume))/100:1;
 }
 
 export type VoiceVolumeResult={volume:number;limited:boolean};
