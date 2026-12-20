@@ -2015,20 +2015,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  <button disabled={selected===0} onClick={()=>moveSelected(selected-1)}>← 前へ</button>
  <button disabled={selected===photos.length-1} onClick={()=>moveSelected(selected+1)}>後ろへ →</button>
  <button disabled={selected===photos.length-1} onClick={()=>moveSelected(photos.length-1)}>最後へ</button>
- {submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}{voiceVideos.length>0&&<details className="designBox">
- <summary><strong>メッセージ動画の音量を一括調整</strong></summary>
- <p className="note">声の聞こえやすさを基準に音量を揃え、大きな瞬間音は圧縮します。BGMとその他の素材、音量を固定した動画は変わりません。</p>
- <button type="button" className="primary" disabled={normalizing||draftBusy||importing||playing||exporting||!voiceTargets.length} onClick={()=>void normalizeMessageVideos()}>{normalizing?'音量を解析中…':'音量を自動で揃える（'+voiceTargets.length+'本）'}</button>
- <details>
-  <summary>対象動画を確認・変更（{voiceTargets.length}本）</summary>
-  <div className="actions"><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds(null);setNormalizeNotice('')}}>提出メッセージ動画を選択</button><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds([]);setNormalizeNotice('')}}>選択を解除</button></div>
-  <div style={{maxHeight:240,overflowY:'auto'}}>
-   {voiceVideos.map(p=><label key={p.id} style={{display:"flex",alignItems:"center",gap:8,overflowWrap:"anywhere"}}><input type="checkbox" style={{width:"auto",flexShrink:0}} disabled={normalizing||p.audioVolumeLocked===true} checked={!p.audioVolumeLocked&&chosenVoiceIds.has(p.id)} onChange={e=>{setNormalizeNotice('');setNormalizeIds([...voiceTargets.filter(x=>x.id!==p.id).map(x=>x.id),...(e.currentTarget.checked?[p.id]:[])])}}/><span>{photos.indexOf(p)+1}番　{p.submitterName??p.name}（{Math.round(clipGainValue(p.audioVolume)*100)}%）{p.audioVolumeLocked?' 🔒 音量固定':''}</span></label>)}
-  </div>
-  <p className="note">直接追加したメッセージ動画は、ここでチェックを付けてください。</p>
- </details>
- {normalizeNotice&&<p className="note" role="status">{normalizeNotice}</p>}
- </details>}
+ {submitterName?<span className="materialSubmitter" aria-live="polite" aria-label={"提出者："+submitterName}>{submitterName}</span>:null}</div>:null}{(photos.length>0||undoStack.length>0||redoStack.length>0)?<div className="actions"><button disabled={!undoStack.length} onClick={undo}>↶ 取り消し</button><button disabled={!redoStack.length} onClick={redo}>↷ やり直し</button></div>:null}
 {current&&<div className="editor">
 {current.kind!=='video'?<h3>選択中の写真：{selected+1}番目</h3>:null}
 
@@ -2075,7 +2062,22 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 </label><label className="inlineOption"><input type="checkbox" checked={current.audioVolumeLocked===true} disabled={normalizing||draftBusy||exporting||playing} onChange={e=>{update(selected,{audioVolumeLocked:e.currentTarget.checked});setNormalizeNotice('')}}/> この動画の音量を固定（一括調整から除外）</label><button type="button" className="small" disabled={normalizing||draftBusy||exporting||playing||singlePreviewPlaying||volumeComparison?.loading===true} onClick={()=>void compareSelectedVolume()}>調整前・調整後の音量を比較</button>{volumeComparison?.key===volumeComparisonKey?<p className="note" role="status">{volumeComparison.message}</p>:null}<AudioRangeEditor key={current.id} url={current.url} trimStart={current.trimStart??0} duration={current.duration} volume={clipGainValue(current.audioVolume)*100} range={current.audioGainRange} disabled={playing||singlePreviewPlaying||normalizing||draftBusy||exporting||importing} onChange={audioGainRange=>update(selected,{audioGainRange})} onOutsideOriginal={()=>update(selected,{audioVolume:100})}/></>:null}
 <div className="photoToolGrid">{([['text','T','文字'],['subtitles','▤','字幕'],['sticker','☺','スタンプ'],['transition','⇄','切り替え'],['duration','◷','表示時間'],['position','⛶','拡大・移動'],['apply','▢','一括適用'],['nameplate','名','ネームプレート']] as const).map(([key,icon,label])=><button key={key} className={editTool===key?'chosen':''} onClick={()=>{setScrubbing(false);if(key==='transition'){setTransitionScope('one');setTransitionChoice(current.effect);setTransitionNotice('')}setEditTool(editTool===key?null:key)}}><span>{icon}</span><small>{key==='duration'&&current.kind==='video'?'トリミング':label}</small></button>)}</div>
 <label className="pageBgmOption"><input type="checkbox" checked={current.pauseBgm===true} onChange={e=>update(selected,{pauseBgm:e.currentTarget.checked})}/> このページではBGMを止める</label>
-<div className="actions"><button className="danger" disabled={importing||draftBusy||exporting} onClick={()=>remove(selected)}>削除</button></div>{!syncRhythm&&editTool!=='duration'&&mode==='photo'&&current.kind!=='video'&&<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/></label>}</div>}</>:null}
+<div className="actions"><button className="danger" disabled={importing||draftBusy||exporting} onClick={()=>remove(selected)}>削除</button></div>{!syncRhythm&&editTool!=='duration'&&mode==='photo'&&current.kind!=='video'&&<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/></label>}</div>}
+ {voiceVideos.length>0&&<details className="designBox">
+ <summary><strong>メッセージ動画の音量を一括調整</strong></summary>
+ <p className="note">声の聞こえやすさを基準に音量を揃え、大きな瞬間音は圧縮します。BGMとその他の素材、音量を固定した動画は変わりません。</p>
+ <button type="button" className="primary" disabled={normalizing||draftBusy||importing||playing||exporting||!voiceTargets.length} onClick={()=>void normalizeMessageVideos()}>{normalizing?'音量を解析中…':'音量を自動で揃える（'+voiceTargets.length+'本）'}</button>
+ <details>
+  <summary>対象動画を確認・変更（{voiceTargets.length}本）</summary>
+  <div className="actions"><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds(null);setNormalizeNotice('')}}>提出メッセージ動画を選択</button><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds([]);setNormalizeNotice('')}}>選択を解除</button></div>
+  <div style={{maxHeight:240,overflowY:'auto'}}>
+   {voiceVideos.map(p=><label key={p.id} style={{display:"flex",alignItems:"center",gap:8,overflowWrap:"anywhere"}}><input type="checkbox" style={{width:"auto",flexShrink:0}} disabled={normalizing||p.audioVolumeLocked===true} checked={!p.audioVolumeLocked&&chosenVoiceIds.has(p.id)} onChange={e=>{setNormalizeNotice('');setNormalizeIds([...voiceTargets.filter(x=>x.id!==p.id).map(x=>x.id),...(e.currentTarget.checked?[p.id]:[])])}}/><span>{photos.indexOf(p)+1}番　{p.submitterName??p.name}（{Math.round(clipGainValue(p.audioVolume)*100)}%）{p.audioVolumeLocked?' 🔒 音量固定':''}</span></label>)}
+  </div>
+  <p className="note">直接追加したメッセージ動画は、ここでチェックを付けてください。</p>
+ </details>
+ {normalizeNotice&&<p className="note" role="status">{normalizeNotice}</p>}
+ </details>}
+ </>:null}
 
 <div className="actions" role="group" aria-label="途中保存"><button onClick={saveProject} disabled={draftBusy||importing||musicLoading||normalizing||!localHasChanges}>{draftBusy?'処理中…':'途中保存'}</button>{projectId?<button onClick={()=>restoreProject(projectId)} disabled={draftBusy||importing||musicLoading}>保存した状態に戻す</button>:null}
 <button disabled={importing||draftBusy||musicLoading||normalizing||shareConflict||!sharedHasChanges} onClick={saveOnline}>{shared?'共有作品を保存':'ネットに保存して共有'}</button>
