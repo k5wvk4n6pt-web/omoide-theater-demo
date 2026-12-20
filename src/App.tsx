@@ -245,6 +245,9 @@ const [draftBusy,setDraftBusy]=useState(false);
 const [projects,setProjects]=useState<ProjectSummary[]>([]);
 const [projectId,setProjectId]=useState<string|null>(null);
 const snapshotBlobs=useRef(new Map<string,Blob>());
+ const [localSaveSignature,setLocalSaveSignature]=useState<string|null>(null);
+ const [sharedSaveSignature,setSharedSaveSignature]=useState<string|null>(null);
+ const pendingSaveBaseline=useRef<{source:'new'|'local'|'shared';targetId:string|null}|null>(null);
 const [shared,setShared]=useState<{token:string;etag:string}|null>(null);
 const [shareNotice,setShareNotice]=useState('');
 const [shareConflict,setShareConflict]=useState(false);
@@ -1363,7 +1366,29 @@ function scheduleMusic(position:number){
   if(at>position)switchTimers.current.push(window.setTimeout(()=>startSwitch(m,0),(at-position)*1000));
  }
 }
-async function snapshotProject():Promise<StoredProject>{
+// Compare only assets and settings that are actually saved, not the preview state.
+ const saveCards=useMemo(()=>([openingMedia,endingMedia]).filter((media):media is CardMedia=>media!==null),[openingMedia,endingMedia]);
+ const projectSettings=useMemo(()=>{
+  const cards=saveCards;
+  return {syncRhythm,photoBeats:beatCount,musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo,videoFade};
+ },[syncRhythm,beatCount,audioFile,saveCards,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches,pauseBgmDuringVideo,videoFade]);
+ const saveSignature=useMemo(()=>JSON.stringify({photos,audio:audioFile,switches:musicSwitches,cards:saveCards,settings:projectSettings}),[photos,audioFile,musicSwitches,saveCards,projectSettings]);
+ const localHasChanges=localSaveSignature!==saveSignature;
+ const sharedHasChanges=sharedSaveSignature!==saveSignature;
+ useLayoutEffect(()=>{
+  const baseline=pendingSaveBaseline.current;
+  if(!baseline)return;
+  pendingSaveBaseline.current=null;
+  if(baseline.source==='new'){
+   setLocalSaveSignature(saveSignature);setSharedSaveSignature(saveSignature);
+  }else if(baseline.source==='local'){
+   setLocalSaveSignature(saveSignature);
+  }else{
+   setSharedSaveSignature(saveSignature);
+   if(baseline.targetId===null)setLocalSaveSignature(saveSignature);
+  }
+ });
+ async function snapshotProject():Promise<StoredProject>{
  const nextBlobs=new Map<string,Blob>();
  const getBlob=async (url:string)=>{
   const existing=snapshotBlobs.current.get(url);
@@ -1378,26 +1403,27 @@ async function snapshotProject():Promise<StoredProject>{
   return blob;
  };
  // The archive already supports named extra files, including when submissions are appended.
- const cards=([openingMedia,endingMedia]).filter((media):media is CardMedia=>media!==null);
+ const cards=saveCards;
  const [items,audio,switchFiles]=await Promise.all([
   Promise.all(photos.map(async p=>({meta:{...p,url:undefined},blob:await getBlob(p.url)}))),
   audioFile?getBlob(audioFile.url).then(blob=>({name:audioFile.name,seconds:audioFile.seconds,blob})):undefined,
   Promise.all([...musicSwitches,...cards].map(async m=>({id:m.id,blob:await getBlob(m.url)}))),
  ]);
  snapshotBlobs.current=nextBlobs;
- return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:{syncRhythm,photoBeats:beatCount,musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo,videoFade}};
+ return {version:1,savedAt:new Date().toISOString(),photos:items,audio,switchFiles,settings:projectSettings};
 }
 async function saveProject(){
- if(musicLoading||draftBusy)return;setDraftBusy(true);setDraftInfo('保存中…');
+ if(musicLoading||draftBusy||importing||normalizing||!localHasChanges)return;const savedSignature=saveSignature;setDraftBusy(true);setDraftInfo('保存中…');
  try{
   const draft=await snapshotProject();
   const targetId=projectId??id();
   await persistProject(targetId,draft);
-  setProjectId(targetId);await refreshProjects();setDraftInfo('保存しました：'+new Date(draft.savedAt).toLocaleString('ja-JP'));
+  setProjectId(targetId);setLocalSaveSignature(savedSignature);await refreshProjects();setDraftInfo('保存しました：'+new Date(draft.savedAt).toLocaleString('ja-JP'));
  }catch(e){setDraftInfo('保存できませんでした。端末の空き容量やプライベートブラウズ設定をご確認ください。'+(e instanceof Error?' '+e.message:''))}
  finally{setDraftBusy(false)}
 }
-function applyStoredProject(draft:StoredProject,targetId:string|null){
+function applyStoredProject(draft:StoredProject,targetId:string|null,source:'local'|'shared'){
+  pendingSaveBaseline.current={source,targetId};
  setNormalizeIds(null);setNormalizeNotice('');
  stopMusic();
  snapshotBlobs.current.clear();
@@ -1435,7 +1461,7 @@ async function restoreProject(targetId:string){
  if(draftBusy)return;setDraftBusy(true);setDraftInfo('読み込み中…');
  try{
   const draft=await loadProject(targetId);if(!draft){setDraftInfo('保存された作品がありません');return}
-  applyStoredProject(draft,targetId);
+  applyStoredProject(draft,targetId,'local');
   if(!shared&&!viewOnly&&!pendingShareToken.current)trackUsage('resume');
   setDraftInfo('保存した作品を開きました');
  }catch(e){setDraftInfo('読み込めませんでした。'+(e instanceof Error?' '+e.message:''))}
@@ -1446,10 +1472,11 @@ function sharedLink(token:string){
 }
 function leaveSharedProject(){
  if(window.location.hash.startsWith('#share='))window.history.replaceState(null,'',window.location.pathname+window.location.search);
- setShared(null);setShareNotice('');setShareConflict(false);setWatchLink('');setWatchPassword('');pendingShareToken.current=null;
+ setShared(null);setSharedSaveSignature(null);setShareNotice('');setShareConflict(false);setWatchLink('');setWatchPassword('');pendingShareToken.current=null;
 }
 async function saveOnline(){
- if(viewOnly||draftBusy||shareConflict)return;
+ if(viewOnly||draftBusy||shareConflict||importing||musicLoading||normalizing||!sharedHasChanges)return;
+  const savedSignature=saveSignature;
  if(!shared&&!pendingShareToken.current&&!window.confirm('作品の写真・動画・BGMをネットに保存します。共有リンクを知っている人は作品を開いて編集できます。保存しますか？'))return;
  setDraftBusy(true);setShareNotice('共有先に保存しています…');
  try{
@@ -1464,7 +1491,7 @@ async function saveOnline(){
    const current=await loadSharedProject(token);
    etag=await saveSharedProject(token,current.etag,draft);
   }
-  setShared({token,etag});
+  setShared({token,etag});setSharedSaveSignature(savedSignature);
   window.history.replaceState(null,'',sharedLink(token));
   setShareNotice('共有作品を保存しました。');
  }catch(error){
@@ -1478,7 +1505,7 @@ async function reloadShared(){
  setDraftBusy(true);setShareNotice('共有作品を読み込み中…');
  try {
   const {project,etag}=await loadSharedProject(shared.token);
-  applyStoredProject(project,projectId);
+  applyStoredProject(project,projectId,'shared');
   setShared({...shared,etag});setShareConflict(false);
   setShareNotice('共有先の最新版を開きました。');
  }catch(error){
@@ -1556,7 +1583,7 @@ useEffect(()=>{
    if(!signal.aborted)setTransfer({bytes,total});
   }).then(({project,etag})=>{
    if(signal.aborted)return;
-   applyStoredProject(project,null);
+   applyStoredProject(project,null,'shared');
    setShared({token,etag});
    setWatchLink('');setWatchPassword('');setEditTool(null);
    setShareConflict(false);
@@ -1579,12 +1606,12 @@ useEffect(()=>{
 },[retryShare]);
 async function eraseProject(targetId:string){
  if(!window.confirm('この作品の保存データを削除しますか？'))return;
- try{await deleteProject(targetId);if(projectId===targetId)setProjectId(null);await refreshProjects();setDraftInfo('作品を削除しました')}catch{setDraftInfo('削除できませんでした')}
+ try{await deleteProject(targetId);if(projectId===targetId){setProjectId(null);setLocalSaveSignature(null);}await refreshProjects();setDraftInfo('作品を削除しました')}catch{setDraftInfo('削除できませんでした')}
 }
 async function copyProject(targetId:string){
  try{await duplicateProject(targetId,id());await refreshProjects();setDraftInfo('作品を複製しました')}catch{setDraftInfo('複製できませんでした')}
 }
-function newProject(){setNormalizeIds(null);setNormalizeNotice('');setVideoFade(defaultVideoFade);setPauseBgmDuringVideo(true);setSyncRhythm(false);setBeatCount(8);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();trackUsage('start');setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
+function newProject(){pendingSaveBaseline.current={source:'new',targetId:null};setNormalizeIds(null);setNormalizeNotice('');setVideoFade(defaultVideoFade);setPauseBgmDuringVideo(true);setSyncRhythm(false);setBeatCount(8);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();trackUsage('start');setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
 
 async function makeMovie(){
  if(!photos.length||exporting||normalizing)return;
@@ -1947,8 +1974,8 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 <label className="pageBgmOption"><input type="checkbox" checked={current.pauseBgm===true} onChange={e=>update(selected,{pauseBgm:e.currentTarget.checked})}/> このページではBGMを止める</label>
 <div className="actions"><button className="danger" disabled={importing||draftBusy||exporting} onClick={()=>remove(selected)}>削除</button></div>{!syncRhythm&&editTool!=='duration'&&mode==='photo'&&current.kind!=='video'&&<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/></label>}</div>}</>:null}
 
-<div className="actions" role="group" aria-label="途中保存"><button onClick={saveProject} disabled={draftBusy||importing||musicLoading}>{draftBusy?'処理中…':'途中保存'}</button>{projectId?<button onClick={()=>restoreProject(projectId)} disabled={draftBusy||importing||musicLoading}>保存した状態に戻す</button>:null}
-<button disabled={importing||draftBusy||musicLoading||shareConflict} onClick={saveOnline}>{shared?'共有作品を保存':'ネットに保存して共有'}</button>
+<div className="actions" role="group" aria-label="途中保存"><button onClick={saveProject} disabled={draftBusy||importing||musicLoading||normalizing||!localHasChanges}>{draftBusy?'処理中…':'途中保存'}</button>{projectId?<button onClick={()=>restoreProject(projectId)} disabled={draftBusy||importing||musicLoading}>保存した状態に戻す</button>:null}
+<button disabled={importing||draftBusy||musicLoading||normalizing||shareConflict||!sharedHasChanges} onClick={saveOnline}>{shared?'共有作品を保存':'ネットに保存して共有'}</button>
 </div>
 {shared?<div className="shareBox">
  <label>共有リンク<input ref={shareLinkField} type="text" value={sharedLink(shared.token)} readOnly onFocus={e=>e.currentTarget.select()}/></label>
