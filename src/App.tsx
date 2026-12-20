@@ -315,8 +315,6 @@ useEffect(()=>()=>{if(endingMedia)URL.revokeObjectURL(endingMedia.url)},[endingM
 
 const [step,setStep]=useState<'home'|'edit'>('home');
 const [selected,setSelected]=useState(0);
-const [jumpNumber,setJumpNumber]=useState('');
-const [jumpNotice,setJumpNotice]=useState('');
 // Locate sections from the saved material names/captions rather than page numbers,
 // so add/remove/reorder operations never leave stale jump destinations.
 const sectionJumps=useMemo(()=>{
@@ -2008,19 +2006,8 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
 </section>:null}
 <section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}>{previewContent}
-{editPage==='main'?<>{photos.length>0?<form aria-label="番号で素材を選択" noValidate style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:'8px',margin:'0 0 8px'}} onSubmit={e=>{
- e.preventDefault();
- const number=Number(jumpNumber.trim().replace(/[０-９]/g,c=>String(c.charCodeAt(0)-0xFF10)));
- if(!jumpNumber.trim()||!Number.isInteger(number)||number<1||number>photos.length){setJumpNotice('1〜'+photos.length+'の番号を入力してください。');return}
- selectPreviewScene(number-1);revealThumbnail(number-1);
- setJumpNumber('');setJumpNotice('');
- e.currentTarget.querySelector('input')?.blur();
- }}>
- <label style={{display:'flex',alignItems:'center',gap:'6px',margin:0,fontSize:'14px'}}>番号<input aria-label="移動先の素材番号" inputMode="numeric" type="text" placeholder={String(selected+1)} value={jumpNumber} maxLength={String(photos.length).length+2} style={{width:'5rem',margin:0,textAlign:'center',padding:'10px 8px'}} onChange={e=>{setJumpNumber(e.currentTarget.value);setJumpNotice('')}} disabled={normalizing||draftBusy||importing||exporting}/></label>
- <button type="submit" disabled={normalizing||draftBusy||importing||exporting}>移動</button><span className="note" style={{marginLeft:'auto'}}>選択中 {selected+1} / {photos.length}</span>
- {jumpNotice?<p className="note" role="status" style={{width:'100%',margin:0}}>{jumpNotice}</p>:null}
- </form>:null}{photos.length>0?<div className="actions" role="group" aria-label="素材の種類へ移動" style={{flexWrap:'nowrap',gap:6,margin:'0 0 8px'}}>
-  {sectionJumps.map(({label,index})=><button key={label} type="button" style={compactMediaButton} disabled={index<0||normalizing||draftBusy||importing||exporting} aria-label={index<0?label+'の位置が未確認':label+'へ移動（'+(index+1)+'番目）'} onClick={()=>{selectPreviewScene(index);revealThumbnail(index);setJumpNumber('');setJumpNotice('')}}>{label}</button>)}
+{editPage==='main'?<>{photos.length>0?<div className="actions" role="group" aria-label="素材の種類へ移動" style={{flexWrap:'nowrap',gap:6,margin:'0 0 8px'}}>
+  {sectionJumps.map(({label,index})=><button key={label} type="button" style={compactMediaButton} disabled={index<0||normalizing||draftBusy||importing||exporting} aria-label={index<0?label+'の位置が未確認':label+'へ移動（'+(index+1)+'番目）'} onClick={()=>{selectPreviewScene(index);revealThumbnail(index)}}>{label}</button>)}
  </div>:null}<div className="strip" ref={photoStrip}>{photos.map((p,i)=><button key={p.id} aria-current={selected===i?'true':undefined} className={'thumb '+(selected===i?'selected':'')} onClick={()=>selectPreviewScene(i)}>{p.kind==='video'?<VideoThumbnail url={p.url} name={p.name}/>:i===0?
  <img src={p.url} alt={p.name} loading="eager" decoding="sync"/>:
  <PhotoThumbnail key={p.url} url={p.url} name={p.name} nearby={Math.abs(i-selected)<=1}/>}<span>{i+1}</span></button>)}</div>{current?<div className="actions materialOrder" role="group" aria-label="素材の並べ替え">
