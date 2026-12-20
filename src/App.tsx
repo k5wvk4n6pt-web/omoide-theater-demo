@@ -1,3 +1,4 @@
+import {useScreenWakeLock} from './screenWakeLock';
 import {trackUsage,trackOpen} from './usageAnalytics';
 import {toneFilter, type MediaTone} from './mediaTone';
 import {defaultVideoFade, readVideoFade, videoBgmLevel} from './videoBgm';
@@ -118,7 +119,7 @@ function VoiceTrimEditor({clip,disabled,onChange}:{clip:VoiceMixClip;disabled:bo
      onChange({...clip,speed:e.currentTarget.valueAsNumber});
     }}/>
   </label>
-  <video ref={player} src={url||undefined} playsInline preload="metadata" style={{width:'100%',maxHeight:180}} aria-label={clip.file.name+'の試聴'}
+  <video data-screen-awake ref={player} src={url||undefined} playsInline preload="metadata" style={{width:'100%',maxHeight:180}} aria-label={clip.file.name+'の試聴'}
    onLoadedMetadata={e=>{const duration=e.currentTarget.duration;if(Number.isFinite(duration))setLength(duration)}}
    onTimeUpdate={e=>{if(end!==null&&e.currentTarget.currentTime>=end)e.currentTarget.pause()}}
    onError={()=>setNotice('この動画は個別に試聴できません。合成後のプレビューで確認してください。')}/>
@@ -471,6 +472,7 @@ const previewBgmLevel=useRef(1);
 const [previewVideoScene,setPreviewVideoScene]=useState<number|null>(null);
 const [previewVideoBlocked,setPreviewVideoBlocked]=useState(false);
  const [singlePreviewPlaying,setSinglePreviewPlaying]=useState(false);
+ useScreenWakeLock(playing||singlePreviewPlaying);
  const singlePreviewRange=useRef<{url:string;start:number;end:number}|null>(null);
 const [audioInterrupted,setAudioInterrupted]=useState(false);
 const interruptPreview=useRef(()=>{});
@@ -1807,7 +1809,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </select></label>
  <button type="button" disabled={importing||draftBusy||mixVideos.length<2||!mixImage} onClick={()=>void prepareVoiceMix()}>合成してプレビューを作る</button>
  {mixResult?<div>
-  <video src={mixResult.url} controls playsInline preload="metadata" style={{display:'block',width:'100%',maxHeight:320,background:'#211629'}} aria-label="合成した音声と画像のプレビュー"/>
+  <video data-screen-awake src={mixResult.url} controls playsInline preload="metadata" style={{display:'block',width:'100%',maxHeight:320,background:'#211629'}} aria-label="合成した音声と画像のプレビュー"/>
   <button type="button" disabled={importing||draftBusy} onClick={addVoiceMix}>本編に追加</button>
  </div>:null}
  {mixNotice?<p className="note" role="status">{mixNotice}</p>:null}
@@ -2003,7 +2005,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 <button className="primary" disabled={exporting||musicLoading||analyzing||!photos.length} onClick={makeMovie}>{exporting?'動画を作成中… '+exportProgress+'%':'動画を作成する'}</button>
 {exporting?<progress max="100" value={exportProgress} style={{width:'100%'}}/>:null}
 {exportError?<p className="musicError" role="alert">{exportError}</p>:null}
-{exportResult&&!exporting&&!exportError?<div><p>動画ができました（{exportResult.name}）</p><video src={exportResult.url} controls playsInline style={{width:'100%',maxHeight:320,background:'#211629'}}/><div className="actions">
+{exportResult&&!exporting&&!exportError?<div><p>動画ができました（{exportResult.name}）</p><video data-screen-awake src={exportResult.url} controls playsInline style={{width:'100%',maxHeight:320,background:'#211629'}}/><div className="actions">
 <a className="downloadLink" href={exportResult.url} download={exportResult.name}>動画をダウンロード（{exportResult.name.split('.').pop()?.toUpperCase()}）</a>
 <button onClick={shareMovie}>共有・保存する</button>
 </div><p className="note">{/Android/i.test(navigator.userAgent)
