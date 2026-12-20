@@ -28,3 +28,14 @@ export function trackOpen(){
   if(opened||disabled||window.location.hash.startsWith('#share=')||window.location.hash.startsWith('#watch='))return;
   opened=true;trackUsage('open');
 }
+
+type UsagePage='home'|'create'|'shared'|'watch';
+let lastPage:UsagePage|undefined;
+// Only a fresh, one-use event ID is sent. No browser ID, link, or project data.
+export function trackPage(page:UsagePage){
+ try{
+  if(disabled||lastPage===page)return;
+  lastPage=page;
+  void fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'page',page,event:crypto.randomUUID()}),keepalive:true,credentials:'omit',referrerPolicy:'no-referrer'}).catch(()=>{});
+ }catch{}
+}

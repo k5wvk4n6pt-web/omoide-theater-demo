@@ -1,5 +1,5 @@
 import {useScreenWakeLock} from './screenWakeLock';
-import {trackUsage,trackOpen} from './usageAnalytics';
+import {trackUsage,trackOpen,trackPage} from './usageAnalytics';
 import {toneFilter, type MediaTone} from './mediaTone';
 import {defaultVideoFade, readVideoFade, videoBgmLevel} from './videoBgm';
 import {alignPhotos,analyzeSong,sceneFadeSeconds,fadeLength,readBeatCount,type BeatCount} from './rhythm';
@@ -501,6 +501,12 @@ const exportUrl=useRef<string|null>(null);
 useEffect(()=>()=>{if(exportUrl.current)URL.revokeObjectURL(exportUrl.current)},[]);
 useEffect(()=>{void refreshProjects().catch(()=>setDraftInfo('保存作品を読み取れませんでした'))},[]);
 useEffect(()=>{if(step==='home'&&!shared&&!viewOnly)trackOpen()},[step,shared,viewOnly]);
+ useEffect(()=>{
+  const linked=/^#(?:share|watch)=/.test(window.location.hash);
+  if(step==='home'&&!linked&&!shared&&!viewOnly)trackPage('home');
+  else if(step==='edit'&&shared)trackPage(viewOnly?'watch':'shared');
+  else if(step==='edit'&&!linked&&!viewOnly)trackPage('create');
+ },[step,shared?.token,viewOnly]);
 useEffect(()=>()=>{Object.values(thumbRef.current).forEach(url=>URL.revokeObjectURL(url))},[]);
 const photosRef=useRef<Photo[]>([]);
 const photoStrip=useRef<HTMLDivElement>(null);
