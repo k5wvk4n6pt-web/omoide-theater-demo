@@ -8,6 +8,29 @@ export function clipGainValue(volume:unknown):number {
  return typeof volume==='number'&&Number.isFinite(volume)?Math.max(0,Math.min(MAX_LOCKED_CLIP_VOLUME,volume))/100:1;
 }
 
+export type AudioGainRange={start:number;end:number;volume:number};
+
+export function validAudioGainRange(value:unknown):AudioGainRange|undefined {
+ if(!value||typeof value!=='object')return;
+ const {start,end,volume}=value as AudioGainRange;
+ if(![start,end,volume].every(Number.isFinite)||start<0||end<=start)return;
+ return {start,end,volume:Math.max(0,Math.min(MAX_LOCKED_CLIP_VOLUME,volume))};
+}
+export function hasAudibleClipAudio(base:number,range?:AudioGainRange){
+ return base>0||!!range&&range.volume>0;
+}
+export function needsAdjustedClipAudio(base:number,normalized:boolean,range?:AudioGainRange){
+ return hasAudibleClipAudio(base,range)&&(normalized||!!range||base!==1);
+}
+export function scheduleClipGain(param:AudioParam,base:number,range:AudioGainRange|undefined,sourceTime:number,now:number){
+ param.cancelScheduledValues(now);
+ const inside=range&&sourceTime>=range.start&&sourceTime<range.end;
+ param.setValueAtTime(inside?clipGainValue(range.volume):base,now);
+ if(!range||sourceTime>=range.end)return;
+ if(sourceTime<range.start)param.setTargetAtTime(clipGainValue(range.volume),now+range.start-sourceTime,.005);
+ param.setTargetAtTime(base,now+range.end-sourceTime,.005);
+}
+
 export type VoiceVolumeResult={volume:number;limited:boolean};
 
 // Voice-band, silence-gated loudness estimate. Ignore isolated peaks when
@@ -77,15 +100,15 @@ export function createVoiceDynamics(context:BaseAudioContext){
 }
 
 // Measure the same gain and peak protection as playback, without changing the clip.
-export async function measureClipVolumeChange(audio:AudioBuffer,start:number,duration:number,gainValue:number,normalized:boolean){
+export async function measureClipVolumeChange(audio:AudioBuffer,start:number,duration:number,gainValue:number,normalized:boolean,range?:AudioGainRange){
  const seconds=Math.min(30,duration,audio.duration-start);
  if(!Number.isFinite(seconds)||seconds<=0)throw Error('No audio range');
  const rate=audio.sampleRate;
  const channels=Math.min(2,audio.numberOfChannels);
  const offline=new OfflineAudioContext(channels,Math.max(1,Math.floor(seconds*rate)),rate);
  const source=offline.createBufferSource();source.buffer=audio;
- const gain=offline.createGain();gain.gain.value=gainValue;source.connect(gain);
- if(normalized){const dynamics=createVoiceDynamics(offline);gain.connect(dynamics.compressor);dynamics.limiter.connect(offline.destination);}
+ const gain=offline.createGain();scheduleClipGain(gain.gain,gainValue,range,start,0);source.connect(gain);
+ if(normalized||range){const dynamics=createVoiceDynamics(offline);gain.connect(dynamics.compressor);dynamics.limiter.connect(offline.destination);}
  else gain.connect(offline.destination);
  source.start(0,start,seconds);
  const output=await offline.startRendering();

@@ -1,6 +1,6 @@
 import {ALL_FORMATS, BlobSource, CanvasSink, Input} from 'mediabunny';
 import {decodeVideoAudio} from './mixVideoAudio';
-import {clipGainValue,createVoiceDynamics} from './audioVolume';
+import {clipGainValue,createVoiceDynamics,validAudioGainRange,hasAudibleClipAudio,scheduleClipGain} from './audioVolume';
 import type {ExportPhoto} from './exportMovie';
 
 export type ClipFrame = HTMLCanvasElement | OffscreenCanvas | HTMLVideoElement;
@@ -74,6 +74,8 @@ export async function prepareClip(photo:ExportPhoto,width:number,duration:number
  const blob=await (await fetch(photo.url)).blob();
  const input=new Input({source:new BlobSource(blob),formats:ALL_FORMATS});
  const start=photo.trimStart??0;
+ const base=clipGainValue(photo.audioVolume);
+ const range=validAudioGainRange(photo.audioGainRange);
  let reader:Reader|undefined;
  let sound:AudioBufferSourceNode|undefined;
  let gain:GainNode|undefined;
@@ -91,15 +93,15 @@ export async function prepareClip(photo:ExportPhoto,width:number,duration:number
   input.dispose();
  }
  try{
-  if(dest&&photo.keepAudio!==false&&clipGainValue(photo.audioVolume)>0&&await input.getPrimaryAudioTrack()){
+  if(dest&&photo.keepAudio!==false&&hasAudibleClipAudio(base,range)&&await input.getPrimaryAudioTrack()){
    const ctx=dest.context as AudioContext;
    const buffer=await decodeVideoAudio(ctx,blob);
    gain=ctx.createGain();
-   gain.gain.value=clipGainValue(photo.audioVolume);
+   gain.gain.value=base;
    sound=ctx.createBufferSource();
    sound.buffer=buffer;
    sound.connect(gain);
-   if(photo.audioNormalized){
+   if(photo.audioNormalized||range){
     dynamics=createVoiceDynamics(ctx);
     gain.connect(dynamics.compressor);dynamics.limiter.connect(dest);
    }else gain.connect(dest);
@@ -111,7 +113,7 @@ export async function prepareClip(photo:ExportPhoto,width:number,duration:number
     const current=time<=0?initial:await frames.read(start+time);
     if(time>=0&&!started){
      started=true;
-     sound?.start(0,start+time,Math.max(0,duration-time));
+     if(sound&&gain){const now=gain.context.currentTime;scheduleClipGain(gain.gain,base,range,start+time,now);sound.start(now,start+time,Math.max(0,duration-time));}
     }
     firstTime??=current.timestamp;
     lastTime=current.timestamp;

@@ -12,7 +12,8 @@ import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateCanvasWidth,name
 import type {Nameplate} from './nameplate';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
-import {clipGainValue,MAX_CLIP_VOLUME,MAX_NORMALIZED_CLIP_VOLUME,MAX_LOCKED_CLIP_VOLUME,normalizedClipVolume,createVoiceDynamics,measureClipVolumeChange} from './audioVolume';
+import {clipGainValue,MAX_CLIP_VOLUME,MAX_NORMALIZED_CLIP_VOLUME,MAX_LOCKED_CLIP_VOLUME,normalizedClipVolume,createVoiceDynamics,measureClipVolumeChange,validAudioGainRange,hasAudibleClipAudio,needsAdjustedClipAudio,scheduleClipGain,type AudioGainRange} from './audioVolume';
+import {AudioRangeEditor} from './AudioRangeEditor';
 import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
@@ -25,7 +26,7 @@ const defaultPhotoDuration=3;
 
 type SubtitleCue={id:string;text:string;start:number;end:number};
 type MusicSwitch=Song & {id:string;start:number;anchor:'time'|'photo';photoId?:string;offset:number;volume:number;fade:number};
-type Photo=MediaTone&{submitterName?:string;pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;audioNormalized?:boolean;audioVolumeLocked?:boolean;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
+type Photo=MediaTone&{submitterName?:string;pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:SubtitleCue[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;audioNormalized?:boolean;audioVolumeLocked?:boolean;audioGainRange?:AudioGainRange;kind?:'image'|'video';id:string;name:string;url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
 function useNameplateImage(color:Nameplate['color'],needed:boolean){
  const [decoded,setDecoded]=useState<HTMLImageElement|null>();
  useEffect(()=>{
@@ -300,7 +301,7 @@ const [sceneKey,setSceneKey]=useState(0);
 const [settledPhotoScene,setSettledPhotoScene]=useState<number|null>(null);
 const [subtitleTime,setSubtitleTime]=useState(0);
 const previewVideo=useRef<HTMLVideoElement|null>(null);
-const previewClipAudio=useRef<{context:AudioContext;gain:GainNode;normalized:boolean;dynamics?:ReturnType<typeof createVoiceDynamics>;clip?:{url:string;buffer?:AudioBuffer;ready?:Promise<void>};source?:AudioBufferSourceNode}|null>(null);
+const previewClipAudio=useRef<{context:AudioContext;gain:GainNode;normalized:boolean;baseLevel:number;range?:AudioGainRange;dynamics?:ReturnType<typeof createVoiceDynamics>;clip?:{url:string;buffer?:AudioBuffer;ready?:Promise<void>};source?:AudioBufferSourceNode}|null>(null);
 const [clipVolumeError,setClipVolumeError]=useState('');
 function releaseClipContext(){
  stopAdjustedClipAudio();
@@ -316,36 +317,44 @@ function stopAdjustedClipAudio(){
  graph.source.stop();
  graph.source.disconnect();
  graph.source=undefined;
+  graph.gain.gain.cancelScheduledValues(graph.context.currentTime);
 }
 function syncAdjustedClipAudio(){
  const graph=previewClipAudio.current;
  const video=previewVideo.current;
- if(!video||!graph||graph.gain.gain.value===0||(!graph.normalized&&graph.gain.gain.value===1)||!graph.clip?.buffer||graph.clip.url!==video.src||video.paused||video.seeking||video.readyState<2||video.ended||graph.context.state!=='running'||graph.source)return;
+ if(!video||!graph||!needsAdjustedClipAudio(graph.baseLevel,graph.normalized,graph.range)||!graph.clip?.buffer||graph.clip.url!==video.src||video.paused||video.seeking||video.readyState<2||video.ended||graph.context.state!=='running'||graph.source)return;
  if(video.currentTime>=graph.clip.buffer.duration)return;
  const source=graph.context.createBufferSource();
  source.buffer=graph.clip.buffer;
  source.connect(graph.gain);
- source.start(0,video.currentTime);
+ const now=graph.context.currentTime;
+  scheduleClipGain(graph.gain.gain,graph.baseLevel,graph.range,video.currentTime,now);
+  source.start(now,video.currentTime);
  graph.source=source;
  video.muted=true;
 }
-function setPreviewClipVolume(volume:unknown,activate=false,normalized=false){
+function setPreviewClipVolume(volume:unknown,activate=false,normalized=false,audioRange?:AudioGainRange){
  const video=previewVideo.current;
  if(!video)return;
  const level=clipGainValue(volume);
- let graph=previewClipAudio.current;
- if(!graph&&activate&&(normalized||level!==1)){
+ const range=validAudioGainRange(audioRange);
+  normalized=normalized||!!range;
+  const adjusted=needsAdjustedClipAudio(level,normalized,range);
+  const audible=hasAudibleClipAudio(level,range);
+  let graph=previewClipAudio.current;
+ if(!graph&&activate&&adjusted){
   try{
    const context=new AudioContext();
    const gain=context.createGain();
    gain.connect(context.destination);
-   graph={context,gain,normalized:false};
+   graph={context,gain,normalized:false,baseLevel:level};
    previewClipAudio.current=graph;
    watchAudio(context);
   }catch{setClipVolumeError('このブラウザで動画の音量を調整できませんでした。');}
  }
  if(graph){
-  if(graph.normalized!==normalized){
+  if(graph.baseLevel!==level||JSON.stringify(graph.range)!==JSON.stringify(range))stopAdjustedClipAudio();
+   if(graph.normalized!==normalized){
    stopAdjustedClipAudio();
    graph.gain.disconnect();
    if(graph.dynamics){graph.dynamics.compressor.disconnect();graph.dynamics.limiter.disconnect();graph.dynamics=undefined;}
@@ -356,12 +365,13 @@ function setPreviewClipVolume(volume:unknown,activate=false,normalized=false){
    }else graph.gain.connect(graph.context.destination);
    graph.normalized=normalized;
   }
-  graph.gain.gain.value=level;
+  graph.baseLevel=level;graph.range=range;
+   if(!graph.source){graph.gain.gain.cancelScheduledValues(graph.context.currentTime);graph.gain.gain.value=level;}
   if(activate&&graph.context.state!=='running')void graph.context.resume().then(syncAdjustedClipAudio).catch(()=>setClipVolumeError('音量を調整した音声を再生できませんでした。'));
  }
- if((!normalized&&level===1)||!graph||!video.src||level===0){
+ if(!adjusted||!graph||!video.src){
   stopAdjustedClipAudio();
-  video.muted=level===0;
+  video.muted=!audible;
   video.volume=Math.min(1,level);
   return;
  }
@@ -376,7 +386,7 @@ function setPreviewClipVolume(volume:unknown,activate=false,normalized=false){
  clip.ready=fetch(clip.url).then(response=>response.blob()).then(blob=>decodeVideoAudio(activeGraph.context,blob)).then(buffer=>{
   if(previewClipAudio.current!==activeGraph||activeGraph.clip!==clip)return;
   clip.buffer=buffer;
-  if((activeGraph.normalized||activeGraph.gain.gain.value!==1)&&activeGraph.gain.gain.value!==0)syncAdjustedClipAudio();
+  syncAdjustedClipAudio();
  }).catch(()=>{
   if(previewClipAudio.current!==activeGraph||activeGraph.clip!==clip)return;
   activeGraph.clip=undefined;
@@ -857,7 +867,7 @@ function applyAll(){if(!current||current.kind==='video')return;setUndoStack(x=>[
 
 const current=photos[selected];
  const [volumeComparison,setVolumeComparison]=useState<{key:string;loading:boolean;message:string}|null>(null);
- const volumeComparisonKey=current?JSON.stringify([current.id,current.url,current.audioVolume,current.audioNormalized,current.keepAudio,current.trimStart,current.duration]):'';
+ const volumeComparisonKey=current?JSON.stringify([current.id,current.url,current.audioVolume,current.audioNormalized,current.audioGainRange,current.keepAudio,current.trimStart,current.duration]):'';
  async function compareSelectedVolume(){
   if(!current||current.kind!=='video'||playing||singlePreviewPlaying||volumeComparison?.loading)return;
   const clip=current,key=volumeComparisonKey;
@@ -867,7 +877,7 @@ const current=photos[selected];
    context=new AudioContext();
    const blob=snapshotBlobs.current.get(clip.url)??await (await fetch(clip.url)).blob();
    const audio=await decodeVideoAudio(context,blob);
-   const r=await measureClipVolumeChange(audio,clip.trimStart??0,clip.duration,clip.keepAudio===false?0:clipGainValue(clip.audioVolume),clip.audioNormalized===true);
+   const r=await measureClipVolumeChange(audio,clip.trimStart??0,clip.duration,clip.keepAudio===false?0:clipGainValue(clip.audioVolume),clip.audioNormalized===true,clip.keepAudio===false?undefined:validAudioGainRange(clip.audioGainRange));
    const fmt=(n:number)=>n.toFixed(1);
    setVolumeComparison({key,loading:false,message:'元の音量 '+fmt(r.original)+' dBFS → 調整後 '+fmt(r.adjusted)+' dBFS（'+(r.delta>=0?'+':'')+fmt(r.delta)+' dB）'+(clip.duration>30?'　冒頭30秒の平均。':'　選択範囲の平均。')});
   }catch{setVolumeComparison({key,loading:false,message:'音量を測定できませんでした。音声形式をご確認ください。'});}
@@ -961,13 +971,13 @@ async function previewTrim(){
  const volume=visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume;
  const normalized=!visibleCard&&activePhoto?.audioNormalized===true;
  const level=clipGainValue(volume);
- const adjusted=level>0&&(normalized||level!==1);
+ const adjusted=needsAdjustedClipAudio(level,normalized,activeAudioRange);
  video.pause();
  singlePreviewRange.current=range;
  setSinglePreviewPlaying(true);
  const valid=()=>singlePreviewRange.current===range&&previewVideo.current===video&&video.src===range.url;
  try{
-  const ready=setPreviewClipVolume(volume,true,normalized);
+  const ready=setPreviewClipVolume(volume,true,normalized,activeAudioRange);
   if(adjusted){
    const graph=previewClipAudio.current;
    if(!graph)throw Error('音量調整を準備できませんでした。');
@@ -990,7 +1000,7 @@ async function previewTrim(){
 function resumeBlockedPreview(){
  const video=previewVideo.current;
  if(!video)return;
- setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true);
+ setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true,activeAudioRange);
  void video.play().catch(()=>setPreviewVideoBlocked(true));
 }
 const scrubScene=!playing&&scrubbing&&photos.length?previewSceneAt(Math.min(previewPosition,total)):null;
@@ -1012,9 +1022,10 @@ const showOpening=openingStill||(playing&&phase==='intro');
 const showEnding=endingStill||(playing&&phase==='outro');
 const activePhoto=photos[playing?playIndex:scrubScene?.index??selected];
 const visibleCard=showOpening?openingClip:showEnding?endingClip:null;
-const previewMedia=visibleCard??(titleCardStill||playing&&phase!=='photos'?undefined:activePhoto);
+const activeAudioRange=!visibleCard&&activePhoto?.keepAudio!==false&&!titleCardStill&&(!playing||phase==='photos')?validAudioGainRange(activePhoto?.audioGainRange):undefined;
+ const previewMedia=visibleCard??(titleCardStill||playing&&phase!=='photos'?undefined:activePhoto);
 
-useEffect(()=>{setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,false,!visibleCard&&activePhoto?.audioNormalized===true)},[activePhoto?.id,activePhoto?.audioVolume,activePhoto?.audioNormalized,activePhoto?.keepAudio,visibleCard]);
+useEffect(()=>{setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,false,!visibleCard&&activePhoto?.audioNormalized===true,activeAudioRange)},[activePhoto?.id,activePhoto?.audioVolume,activePhoto?.audioNormalized,activePhoto?.audioGainRange,activePhoto?.keepAudio,visibleCard]);
 const displayedSubtitleTime=scrubScene?.phase==='photos'?scrubScene.offset:subtitleTime;
 const scrubVideoTime=scrubScene&&previewMedia?.kind==='video'?(visibleCard?0:activePhoto?.trimStart??0)+Math.max(0,scrubScene.offset-(scrubScene.phase==='photos'?videoLeads[scrubScene.index]??0:scrubScene.phase==='outro'?endingLead:0)):null;
 const chosenTransition=activePhoto?.effect==='random'?['fade','wipe','circle','blur'][playIndex%4]:activePhoto?.effect;
@@ -1265,9 +1276,9 @@ useEffect(()=>{
  const begin=()=>{
   video.defaultMuted=false;
   const normalized=!visibleCard&&activePhoto?.audioNormalized===true&&activePhoto.keepAudio!==false;
-  const ready=setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,false,normalized);
-  const play=()=>{if(!active)return;cue();if(normalized&&previewClipAudio.current?.clip?.url===video.src&&previewClipAudio.current.clip.buffer)video.muted=true;void video.play().catch(()=>{if(active)setPreviewVideoBlocked(true)})};
-  if(normalized&&ready){video.pause();void ready.then(play);}
+  const ready=setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,false,normalized,activeAudioRange);
+  const play=()=>{if(!active)return;cue();if((normalized||activeAudioRange)&&previewClipAudio.current?.clip?.url===video.src&&previewClipAudio.current.clip.buffer)video.muted=true;void video.play().catch(()=>{if(active)setPreviewVideoBlocked(true)})};
+  if((normalized||activeAudioRange)&&ready){video.pause();void ready.then(play);}
   else play();
  };
  if(delay>0){
@@ -1322,11 +1333,11 @@ function startPreview(){
  }
  const video=previewVideo.current;
  if(video&&(clip?.kind==='video'||openingClip?.kind==='video'||endingClip?.kind==='video'||photos.some(photo=>photo.kind==='video'))){
-  const adjustedVideo=photos.find(photo=>photo.kind==='video'&&(photo.audioNormalized||clipGainValue(photo.audioVolume)!==1));
-  if(adjustedVideo)setPreviewClipVolume(adjustedVideo.audioVolume,true,adjustedVideo.audioNormalized===true);
+  const adjustedVideo=photos.find(photo=>photo.kind==='video'&&photo.keepAudio!==false&&(photo.audioNormalized||photo.audioGainRange||clipGainValue(photo.audioVolume)!==1));
+  if(adjustedVideo)setPreviewClipVolume(adjustedVideo.audioVolume,true,adjustedVideo.audioNormalized===true,validAudioGainRange(adjustedVideo.audioGainRange));
   const nextPhoto=nextPhase==='photos'?photos[nextIndex]:undefined;
-  setPreviewClipVolume(nextPhoto?.keepAudio===false?0:nextPhoto?.audioVolume,true,nextPhoto?.audioNormalized===true);
-  video.src=clip?.kind==='video'&&offset>=lead&&!(nextPhoto?.audioNormalized&&nextPhoto.keepAudio!==false)?clip.url:new URL('../preview-silence.mp4',import.meta.url).href;
+  setPreviewClipVolume(nextPhoto?.keepAudio===false?0:nextPhoto?.audioVolume,true,nextPhoto?.audioNormalized===true,nextPhoto?.keepAudio===false?undefined:validAudioGainRange(nextPhoto?.audioGainRange));
+  video.src=clip?.kind==='video'&&offset>=lead&&!((nextPhoto?.audioNormalized||nextPhoto?.audioGainRange)&&nextPhoto?.keepAudio!==false)?clip.url:new URL('../preview-silence.mp4',import.meta.url).href;
   if(clip?.kind==='video'&&offset>=lead){try{video.currentTime=(nextPhase==='photos'?photos[nextIndex]?.trimStart??0:0)+offset-lead}catch{}}
   void video.play().catch(()=>{});
  }
@@ -1721,7 +1732,7 @@ const previewContent=<>
 {playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&previousPhoto.kind==='video'&&previousImage?
  <div key={'under-'+sceneKey} className="transitionUnderlay">{outgoingImage(previousImage,previousPhoto)}</div>:null}
 <div onPointerDown={e=>{if(!scrubbing&&!visibleCard&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):playing&&phase==='outro'?'animate '+endingTransition:'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties} data-video-hidden={previewMedia?.kind!=='video'} >
-<video ref={previewVideo} playsInline onPlay={()=>{if(!playing&&singlePreviewRange.current)setSinglePreviewPlaying(true);setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true)}} controls={false} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={event=>{
+<video ref={previewVideo} playsInline onPlay={()=>{if(!playing&&singlePreviewRange.current)setSinglePreviewPlaying(true);setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true,activeAudioRange)}} controls={false} preload="auto" onTimeUpdate={e=>finishTrimPreview(e.currentTarget)} onPause={event=>{
  if(!event.currentTarget.paused)return;
  setSinglePreviewPlaying(false);if(!event.currentTarget.ended)singlePreviewRange.current=null;
  stopAdjustedClipAudio();
@@ -1925,13 +1936,13 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {editTool==='position'?<><p className="note">プレビューを1本指で移動、2本指で拡大・縮小できます。</p><label>拡大：{Math.round((current.zoom??1)*100)}%<input type="range" min="1" max="3" step=".05" value={current.zoom??1} onChange={e=>update(selected,{zoom:Number(e.target.value)})}/></label><label>左右位置<input type="range" min="-60" max="60" value={current.offsetX??0} onChange={e=>update(selected,{offsetX:Number(e.target.value)})}/></label><label>上下位置<input type="range" min="-60" max="60" value={current.offsetY??0} onChange={e=>update(selected,{offsetY:Number(e.target.value)})}/></label><button type="button" onClick={()=>update(selected,{zoom:1,offsetX:0,offsetY:0})}>位置と拡大率をリセット</button></>:null}
 {editTool==='apply'?current.kind==='video'?<p className="note">一括適用する写真を選んでください。</p>:<><p className="note">選択中の写真の設定を全写真にコピーします。</p><button onClick={applyAll}>全写真に適用する</button></>:null}
 </div>:null}
-{current.kind==='video'?<><label>この動画の音量：{Math.round(clipGainValue(current.audioVolume)*100)}%{current.audioNormalized?'（自動調整・音量安定化ON）':''}
+{current.kind==='video'?<><label>{current.audioGainRange?'区間外の音量':'この動画の音量'}：{Math.round(clipGainValue(current.audioVolume)*100)}%{current.audioNormalized?'（自動調整・音量安定化ON）':''}
  <input type="range" min="0" max={Math.max(Math.round(clipGainValue(current.audioVolume)*100),current.audioNormalized?(current.audioVolumeLocked?MAX_LOCKED_CLIP_VOLUME:MAX_NORMALIZED_CLIP_VOLUME):MAX_CLIP_VOLUME)} step="1" value={Math.round(clipGainValue(current.audioVolume)*100)} disabled={playing} onChange={e=>{
   const audioVolume=Number(e.currentTarget.value);
-  if(activePhoto?.id===current.id)setPreviewClipVolume(current.keepAudio===false?0:audioVolume,true,current.audioNormalized===true);
+  if(activePhoto?.id===current.id)setPreviewClipVolume(current.keepAudio===false?0:audioVolume,true,current.audioNormalized===true,current.keepAudio===false?undefined:validAudioGainRange(current.audioGainRange));
   update(selected,{audioVolume});
  }}/>
-</label><label className="inlineOption"><input type="checkbox" checked={current.audioVolumeLocked===true} disabled={normalizing||draftBusy||exporting||playing} onChange={e=>{update(selected,{audioVolumeLocked:e.currentTarget.checked});setNormalizeNotice('')}}/> この動画の音量を固定（一括調整から除外）</label><button type="button" className="small" disabled={normalizing||draftBusy||exporting||playing||singlePreviewPlaying||volumeComparison?.loading===true} onClick={()=>void compareSelectedVolume()}>調整前・調整後の音量を比較</button>{volumeComparison?.key===volumeComparisonKey?<p className="note" role="status">{volumeComparison.message}</p>:null}</>:null}
+</label><label className="inlineOption"><input type="checkbox" checked={current.audioVolumeLocked===true} disabled={normalizing||draftBusy||exporting||playing} onChange={e=>{update(selected,{audioVolumeLocked:e.currentTarget.checked});setNormalizeNotice('')}}/> この動画の音量を固定（一括調整から除外）</label><button type="button" className="small" disabled={normalizing||draftBusy||exporting||playing||singlePreviewPlaying||volumeComparison?.loading===true} onClick={()=>void compareSelectedVolume()}>調整前・調整後の音量を比較</button>{volumeComparison?.key===volumeComparisonKey?<p className="note" role="status">{volumeComparison.message}</p>:null}<AudioRangeEditor key={current.id} url={current.url} trimStart={current.trimStart??0} duration={current.duration} volume={clipGainValue(current.audioVolume)*100} range={current.audioGainRange} disabled={playing||singlePreviewPlaying||normalizing||draftBusy||exporting||importing} onChange={audioGainRange=>update(selected,{audioGainRange})} onOutsideOriginal={()=>update(selected,{audioVolume:100})}/></>:null}
 <div className="photoToolGrid">{([['text','T','文字'],['subtitles','▤','字幕'],['sticker','☺','スタンプ'],['transition','⇄','切り替え'],['duration','◷','表示時間'],['position','⛶','拡大・移動'],['apply','▢','一括適用'],['nameplate','名','ネームプレート']] as const).map(([key,icon,label])=><button key={key} className={editTool===key?'chosen':''} onClick={()=>{setScrubbing(false);if(key==='transition'){setTransitionScope('one');setTransitionChoice(current.effect);setTransitionNotice('')}setEditTool(editTool===key?null:key)}}><span>{icon}</span><small>{key==='duration'&&current.kind==='video'?'トリミング':label}</small></button>)}</div>
 <label className="pageBgmOption"><input type="checkbox" checked={current.pauseBgm===true} onChange={e=>update(selected,{pauseBgm:e.currentTarget.checked})}/> このページではBGMを止める</label>
 <div className="actions"><button className="danger" disabled={importing||draftBusy||exporting} onClick={()=>remove(selected)}>削除</button></div>{!syncRhythm&&editTool!=='duration'&&mode==='photo'&&current.kind!=='video'&&<label>表示時間：{current.duration}秒<input type="range" min="2" max="15" value={current.duration} onChange={e=>update(selected,{duration:Number(e.target.value)})}/></label>}</div>}</>:null}
