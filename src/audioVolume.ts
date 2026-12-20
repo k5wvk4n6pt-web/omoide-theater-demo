@@ -1,5 +1,7 @@
 export const MAX_CLIP_VOLUME=300;
-export const MAX_NORMALIZED_CLIP_VOLUME=1200;
+export const MAX_NORMALIZED_CLIP_VOLUME=3000;
+// Automatic matching retains its previous limit; extra gain is a per-clip manual choice.
+const MAX_AUTO_NORMALIZED_CLIP_VOLUME=1200;
 
 export function clipGainValue(volume:unknown):number {
  return typeof volume==='number'&&Number.isFinite(volume)?Math.max(0,Math.min(MAX_NORMALIZED_CLIP_VOLUME,volume))/100:1;
@@ -46,8 +48,8 @@ export function normalizedClipVolume(
  if(!active.length)return null;
  const level=active[Math.floor((active.length-1)*.55)];
  const desired=.13/level;
- const max=MAX_NORMALIZED_CLIP_VOLUME/100;
- return {volume:Math.max(1,Math.min(MAX_NORMALIZED_CLIP_VOLUME,Math.round(desired*100))),limited:desired>max};
+ const max=MAX_AUTO_NORMALIZED_CLIP_VOLUME/100;
+ return {volume:Math.max(1,Math.min(MAX_AUTO_NORMALIZED_CLIP_VOLUME,Math.round(desired*100))),limited:desired>max};
 }
 
 // Shared by the preview and final video export. This controls momentary
