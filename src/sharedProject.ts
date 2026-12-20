@@ -58,11 +58,17 @@ export async function decodeProject(blob: Blob): Promise<StoredProject> {
  const prefix = await blob.slice(0, 16).text();
  if (!prefix.startsWith(signature) || !/^\d{8}$/.test(prefix.slice(8)) || blob.size > limit) throw fail();
  const manifestSize = Number(prefix.slice(8));
- let offset = 16 + manifestSize;
+ const offset = 16 + manifestSize;
  if (manifestSize <= 0 || manifestSize > manifestLimit || offset > blob.size) throw fail();
  let header: Archive;
  try { header = JSON.parse(await blob.slice(16, offset).text()); }
  catch { throw fail(); }
+ return decodeArchive(header,offset,blob.size,(start,part)=>blob.slice(start,start+part.size,part.type));
+}
+
+function decodeArchive(header:Archive,offset:number,size:number,read:(offset:number,part:Part)=>Blob):StoredProject {
+ const fail = () => Error('共有作品のデータを読み込めませんでした。');
+ if(!Number.isSafeInteger(offset)||offset<=16||offset>16+manifestLimit||!Number.isSafeInteger(size)||size>limit||offset>size)throw fail();
  if (!validRecord(header) || header.version !== 1 || typeof header.savedAt !== 'string' || !validRecord(header.settings) ||
      !Array.isArray(header.photos) || !Array.isArray(header.switchFiles)) throw fail();
  const settings = header.settings;
@@ -74,8 +80,8 @@ export async function decodeProject(blob: Blob): Promise<StoredProject> {
  function take(part: Part) {
   if (!validRecord(part) || !Number.isSafeInteger(part.size) || part.size < 1 || typeof part.type !== 'string') throw fail();
   const end = offset + part.size;
-  if (end > blob.size) throw fail();
-  const result = blob.slice(offset, end, part.type);
+  if (end > size) throw fail();
+  const result = read(offset,part);
   offset = end;
   return result;
  }
@@ -95,7 +101,7 @@ export async function decodeProject(blob: Blob): Promise<StoredProject> {
   if (!validRecord(item) || typeof item.id !== 'string') throw fail();
   return {id: item.id, blob: take(item.part)};
  });
- if (offset !== blob.size) throw fail();
+ if (offset !== size) throw fail();
  return {version: header.version, savedAt: header.savedAt, settings, photos, audio, switchFiles};
 }
 
@@ -362,4 +368,55 @@ export async function saveSharedProject(token: string, etag: string | null, proj
  trackProject(token,saved,project,body.size);
  await remember(token,body,saved);
  return saved;
+}
+
+export type WatchAssetLoaders=Map<Blob,()=>Promise<Blob>>;
+
+// Read only the archive manifest, then retrieve individual original-quality assets.
+export async function loadWatchProject(token:string,signal?:AbortSignal){
+ const response=await requestProject(token,{signal},'?manifest=1');
+ const etag=revision(response);
+ const {header,headerEnd,size}=await response.json();
+ const lazy:WatchAssetLoaders=new Map();
+ const id=await hash(new TextEncoder().encode(token).buffer);
+ const base=new URL('./watch-asset-cache/'+id+'/',location.href).href;
+ const prefix=base+encodeURIComponent(etag)+'/';
+ let cache:Cache|undefined;
+ try{
+  cache=await caches.open('omoide-watch-assets-v1');
+  // Keep only the current revision of this viewing link.
+  const keys=await cache.keys();
+  await Promise.all(keys.filter(k=>k.url.startsWith(base)&&!k.url.startsWith(prefix)).map(k=>cache!.delete(k)));
+ }catch{/* Cache may be unavailable. */}
+ const project=decodeArchive(header,headerEnd,size,(offset,part)=>{
+  const placeholder=new Blob([],{type:part.type});
+  lazy.set(placeholder,async()=>{
+   signal?.throwIfAborted();
+   const key=prefix+offset+'-'+part.size;
+   let existing:Blob|undefined;
+   try{existing=await (await cache?.match(key))?.blob()}catch{}
+   if(existing?.size===part.size){signal?.throwIfAborted();return existing.slice(0,existing.size,part.type);}
+   const result=await requestProject(token,{signal,headers:{'If-Match':etag}},'?offset='+offset+'&length='+part.size);
+   if(revision(result)!==etag)throw new SharedProjectConflict('作品が更新されました。最新版を読み込んでください。');
+   const bytes=await result.blob();
+   if(bytes.size!==part.size)throw Error('素材を読み込めませんでした。');
+   signal?.throwIfAborted();
+   const asset=bytes.slice(0,bytes.size,part.type);
+   if(cache)void cache.put(key,new Response(asset)).catch(()=>{});
+   return asset;
+  });
+  return placeholder;
+ });
+ // Music is needed to calculate the beat-aligned scene timeline. Title cards
+ // and every photo/video remain lazy, including the ending card.
+ async function music(blob:Blob){
+  const load=lazy.get(blob);
+  if(!load)return blob;
+  const full=await load();lazy.delete(blob);return full;
+ }
+ if(project.audio)project.audio.blob=await music(project.audio.blob);
+ for(const file of project.switchFiles??[]){
+  if(!file.id.startsWith('title-card:'))file.blob=await music(file.blob);
+ }
+ return {project,etag,lazy};
 }

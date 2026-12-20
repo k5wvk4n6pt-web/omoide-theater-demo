@@ -18,7 +18,7 @@ import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
 import {listProjects,saveProject as persistProject,loadProject,deleteProject,duplicateProject} from './draftStore';
 import type {ProjectSummary,StoredProject} from './draftStore';
-import {PasswordRequired,unlockProject,loadSharedProject,getWatchToken,newShareToken,saveSharedProject,shareTokenFromHash,SharedProjectConflict} from './sharedProject';
+import {PasswordRequired,unlockProject,loadSharedProject,loadWatchProject,type WatchAssetLoaders,getWatchToken,newShareToken,saveSharedProject,shareTokenFromHash,SharedProjectConflict} from './sharedProject';
 type CardSide='opening'|'ending';
 type CardMedia={id:string;name:string;kind:'image'|'video';url:string;duration:number;effect:'none'};
 const cardFileId=(side:CardSide)=>'title-card:'+side;
@@ -254,6 +254,40 @@ const [shareConflict,setShareConflict]=useState(false);
 const pendingShareToken=useRef<string|null>(null);
 const shareLinkField=useRef<HTMLInputElement>(null);
  const [viewOnly,setViewOnly]=useState(()=>window.location.hash.startsWith('#watch='));
+ const watchLoaders=useRef(new Map<string,()=>Promise<Blob>>());
+ const watchResolved=useRef(new Map<string,string>());
+ const watchPending=useRef(new Map<string,Promise<string>>());
+ const watchSeq=useRef(0);
+ const [,setWatchVersion]=useState(0);
+ const [watchBuffering,setWatchBuffering]=useState(false);
+ const [watchError,setWatchError]=useState('');
+ const [watchRetry,setWatchRetry]=useState(0);
+ function resolveWatchUrl(url?:string){return url?.startsWith('watch-asset:')?watchResolved.current.get(url):url;}
+ function clearWatchAssets(){
+  watchLoaders.current.clear();watchPending.current.clear();
+  watchResolved.current.forEach(url=>URL.revokeObjectURL(url));watchResolved.current.clear();
+ }
+ useEffect(()=>()=>clearWatchAssets(),[]);
+ function ensureWatchAsset(url:string):Promise<string>{
+  const ready=resolveWatchUrl(url);
+  if(ready)return Promise.resolve(ready);
+  const existing=watchPending.current.get(url);
+  if(existing)return existing;
+  const load=watchLoaders.current.get(url);
+  if(!load)return Promise.reject(Error('素材を読み込めませんでした。'));
+  const promise=load().then(blob=>{
+   if(watchLoaders.current.get(url)!==load)throw Error('読み込みが中断されました。');
+   const actual=URL.createObjectURL(blob);
+   watchResolved.current.set(url,actual);
+   setWatchVersion(n=>n+1);
+   return actual;
+  }).finally(()=>{if(watchPending.current.get(url)===promise)watchPending.current.delete(url)});
+  watchPending.current.set(url,promise);
+  return promise;
+ }
+ function watchErrorMessage(error:unknown){
+  return error instanceof PasswordRequired?'パスワードの確認が必要です。「最新版を読み込む」を押してください。':error instanceof SharedProjectConflict?'作品が更新されました。「最新版を読み込む」を押してください。':'素材を読み込めませんでした。通信状態を確認して再試行してください。';
+ }
  const [watchLink,setWatchLink]=useState('');
  const [watchPassword,setWatchPassword]=useState('');
  const watchPasswordField=useRef<HTMLInputElement>(null);
@@ -600,6 +634,22 @@ function previewSceneAt(position:number){
  const index=sceneStarts.findIndex(start=>start>position)-1;
  return {phase:'photos',index,offset:position-sceneStarts[index]} as const;
 }
+// Fetch only the selected scene, and one upcoming scene while playing.
+const watchScene=photos.length?(playing?{phase,index:playIndex}:previewSceneAt(previewPosition>=total?0:previewPosition)):null;
+const watchCurrentUrl=viewOnly&&watchScene?(watchScene.phase==='intro'?(openingClip?.url??(opening==='curtain'&&photos[0]?.kind!=='video'?photos[0]?.url:undefined)):watchScene.phase==='outro'?endingClip?.url:photos[watchScene.index]?.url):undefined;
+const watchNextUrl=viewOnly&&playing?(phase==='intro'?photos[0]?.url:phase==='photos'?(photos[playIndex+1]?.url??(outro>0?endingClip?.url:undefined)):undefined):undefined;
+const watchMediaPending=!!watchCurrentUrl&&!resolveWatchUrl(watchCurrentUrl);
+useEffect(()=>{
+ if(!viewOnly||!watchCurrentUrl||resolveWatchUrl(watchCurrentUrl))return;
+ let active=true;
+ setWatchError('');
+ void ensureWatchAsset(watchCurrentUrl).catch(error=>{if(active)setWatchError(watchErrorMessage(error))});
+ return()=>{active=false};
+},[viewOnly,watchCurrentUrl,watchRetry]);
+useEffect(()=>{
+ if(!viewOnly||!playing||!watchNextUrl||watchNextUrl===watchCurrentUrl||resolveWatchUrl(watchNextUrl))return;
+ void ensureWatchAsset(watchNextUrl).catch(()=>{/* Retry at the scene boundary. */});
+},[viewOnly,playing,watchNextUrl,watchCurrentUrl]);
 const positionLabel=(seconds:number)=>{
  const whole=Math.floor(seconds);
  return Math.floor(whole/60)+':'+String(whole%60).padStart(2,'0');
@@ -642,7 +692,9 @@ if(playingVideo)lastVideoKey.current=sceneKey;
 const startedAt=previewEpoch.current+(sceneStart+offset)*1000;
 setPreviewPosition(sceneStart+offset);
 const progress=window.setInterval(()=>setPreviewPosition(Math.min(sceneStart+seconds,sceneStart+offset+(performance.now()-startedAt)/1000)),100);
+let cancelled=false;
 const timer=window.setTimeout(()=>{
+  window.clearInterval(progress);
   const video=previewVideo.current;
   if(playingVideo)setLastVideoFrame('');
   if(playingVideo&&video?.videoWidth&&video.readyState>=2){
@@ -651,6 +703,7 @@ const timer=window.setTimeout(()=>{
    canvas.height=Math.round(canvas.width*video.videoHeight/video.videoWidth);
    try{canvas.getContext('2d')?.drawImage(video,0,0,canvas.width,canvas.height);setLastVideoFrame(canvas.toDataURL('image/jpeg',.85));}catch{}
   }
+ const advance=()=>{
  setSceneOffset(0);
  if(phase==='intro'){setPhase('photos');setPlayIndex(0)}
  else if(phase==='photos'&&playIndex<photos.length-1){setPlayIndex(i=>i+1)}
@@ -662,8 +715,28 @@ const timer=window.setTimeout(()=>{
   watchAttempt.current=null;setPlaying(false);setPhase('intro');setPlayIndex(0);setPreviewPosition(0)
  }
  setSceneKey(k=>k+1);
+ };
+ const nextUrl=viewOnly?(phase==='intro'?photos[0]?.url:phase==='photos'?(photos[playIndex+1]?.url??(outro>0?endingClip?.url:undefined)):undefined):undefined;
+ if(nextUrl&&!resolveWatchUrl(nextUrl)){
+  const nextStart=sceneStart+seconds;
+  setWatchBuffering(true);
+  stopMusic('reschedule');
+  video?.pause();
+  setPreviewPosition(nextStart);
+  void ensureWatchAsset(nextUrl).then(()=>{
+   if(cancelled)return;
+   setWatchBuffering(false);
+   scheduleMusic(nextStart);
+   advance();
+  }).catch(error=>{
+   if(cancelled)return;
+   setWatchBuffering(false);
+   seekPreview(nextStart);
+   setWatchError(watchErrorMessage(error));
+  });
+ }else advance();
 },Math.max(0,startedAt+(seconds-offset)*1000-performance.now()));
-return()=>{window.clearTimeout(timer);window.clearInterval(progress)};
+return()=>{cancelled=true;window.clearTimeout(timer);window.clearInterval(progress)};
 },[playing,phase,playIndex,photos,sceneDurations,videoLeads,previewVideoScene,sceneKey,sceneOffset,sceneStarts,outroStart,intro,outro,playingVideo,endingLead,endingTransition,musicTimeline]);
 function readVideoDuration(url:string){
  return new Promise<number>(resolve=>{
@@ -1039,7 +1112,9 @@ const showEnding=endingStill||(playing&&phase==='outro');
 const activePhoto=photos[playing?playIndex:scrubScene?.index??selected];
 const visibleCard=showOpening?openingClip:showEnding?endingClip:null;
 const activeAudioRange=!visibleCard&&activePhoto?.keepAudio!==false&&!titleCardStill&&(!playing||phase==='photos')?validAudioGainRange(activePhoto?.audioGainRange):undefined;
- const previewMedia=visibleCard??(titleCardStill||playing&&phase!=='photos'?undefined:activePhoto);
+ const rawPreviewMedia=visibleCard??(titleCardStill||playing&&phase!=='photos'?undefined:activePhoto);
+ const mediaUrl=resolveWatchUrl(rawPreviewMedia?.url);
+ const previewMedia=rawPreviewMedia&&mediaUrl?{...rawPreviewMedia,url:mediaUrl}:undefined;
 
 useEffect(()=>{setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,false,!visibleCard&&activePhoto?.audioNormalized===true,activeAudioRange)},[activePhoto?.id,activePhoto?.audioVolume,activePhoto?.audioNormalized,activePhoto?.audioGainRange,activePhoto?.keepAudio,visibleCard]);
 const displayedSubtitleTime=scrubScene?.phase==='photos'?scrubScene.offset:subtitleTime;
@@ -1054,7 +1129,7 @@ const lastMainPhoto=photos[photos.length-1];
 const visibleNameplate=!titleCardStill&&!visibleCard&&(!playing||phase==='photos')?activePhoto?.nameplate:undefined;
 const activeDuration=computed[playing?playIndex:selected]||duration;
 const previousPhoto=phase==='outro'?lastMainPhoto:photos[playIndex-1];
-const previousImage=previousPhoto?.kind==='video'?lastVideoFrame:previousPhoto?.url;
+const previousImage=previousPhoto?.kind==='video'?lastVideoFrame:resolveWatchUrl(previousPhoto?.url);
 const fadeSeconds=sceneFadeSeconds(activeDuration,syncRhythm&&!playingVideo?rhythmFadeSeconds:undefined);
 // Reuse the same DOM image from preload through the end of the crossfade.
 const previewLayers: {photo:Photo;role:'previous'|'current'|'next'}[]=[];
@@ -1316,6 +1391,7 @@ useEffect(()=>{
 useEffect(()=>{setSubtitleTime(playing?Math.max(0,sceneOffset-(videoLeads[playIndex]??0)):0)},[playIndex,selected,sceneKey]);
 useEffect(()=>{if(!playing||phase!=='photos'||(photos[playIndex]?.kind==='video'&&previewVideoScene!==sceneKey))return;const start=performance.now();const timer=window.setInterval(()=>setSubtitleTime(Math.min(computed[playIndex]??5,Math.max(0,sceneOffset-(videoLeads[playIndex]??0))+(performance.now()-start)/1000)),100);return()=>clearInterval(timer)},[playing,phase,playIndex,sceneKey,previewVideoScene,sceneOffset]);
 function seekPreview(position:number){
+ setWatchBuffering(false);
  watchAttempt.current=null;
  setScrubbing(true);
  setPlaying(false);
@@ -1337,6 +1413,8 @@ function selectPreviewScene(index:number){
 function startPreview(){
  if(normalizing||!photos.length)return;
  if(playing){seekPreview(previewPosition);return;}
+ if(viewOnly&&watchMediaPending)return;
+ setWatchError('');setWatchBuffering(false);
  singlePreviewRange.current=null;setSinglePreviewPlaying(false);
  const position=previewPosition>=total?0:previewPosition;
  watchAttempt.current=viewOnly?{started:false,fromBeginning:position<=.05}:null;
@@ -1355,7 +1433,7 @@ function startPreview(){
   if(adjustedVideo)setPreviewClipVolume(adjustedVideo.audioVolume,true,adjustedVideo.audioNormalized===true,validAudioGainRange(adjustedVideo.audioGainRange));
   const nextPhoto=nextPhase==='photos'?photos[nextIndex]:undefined;
   setPreviewClipVolume(nextPhoto?.keepAudio===false?0:nextPhoto?.audioVolume,true,nextPhoto?.audioNormalized===true,nextPhoto?.keepAudio===false?undefined:validAudioGainRange(nextPhoto?.audioGainRange));
-  video.src=clip?.kind==='video'&&offset>=lead&&!((nextPhoto?.audioNormalized||nextPhoto?.audioGainRange)&&nextPhoto?.keepAudio!==false)?clip.url:new URL('../preview-silence.mp4',import.meta.url).href;
+  video.src=clip?.kind==='video'&&offset>=lead&&!((nextPhoto?.audioNormalized||nextPhoto?.audioGainRange)&&nextPhoto?.keepAudio!==false)?(resolveWatchUrl(clip.url)??new URL('../preview-silence.mp4',import.meta.url).href):new URL('../preview-silence.mp4',import.meta.url).href;
   if(clip?.kind==='video'&&offset>=lead){try{video.currentTime=(nextPhase==='photos'?photos[nextIndex]?.trimStart??0:0)+offset-lead}catch{}}
   void video.play().catch(()=>{});
  }
@@ -1438,13 +1516,16 @@ async function saveProject(){
  }catch(e){setDraftInfo('保存できませんでした。端末の空き容量やプライベートブラウズ設定をご確認ください。'+(e instanceof Error?' '+e.message:''))}
  finally{setDraftBusy(false)}
 }
-function applyStoredProject(draft:StoredProject,targetId:string|null,source:'local'|'shared',paired=false){
+function applyStoredProject(draft:StoredProject,targetId:string|null,source:'local'|'shared',paired=false,lazy?:WatchAssetLoaders){
   watchAttempt.current=null;
   pendingSaveBaseline.current={source,targetId,paired};
  setNormalizeIds(null);setNormalizeNotice('');
  stopMusic();
  snapshotBlobs.current.clear();
+ clearWatchAssets();setWatchBuffering(false);setWatchError('');
  function restoreUrl(blob:Blob){
+  const load=lazy?.get(blob);
+  if(load){const key='watch-asset:'+(++watchSeq.current);watchLoaders.current.set(key,load);return key;}
   const url=URL.createObjectURL(blob);
   snapshotBlobs.current.set(url,blob);
   return url;
@@ -1583,7 +1664,7 @@ useEffect(()=>{
   }
   const token=shareTokenFromHash(window.location.hash);
   setOpeningShare(true);
-  setPlaying(false);stopMusic();
+  setPlaying(false);stopMusic();clearWatchAssets();setWatchBuffering(false);setWatchError('');
   setShareError('');
   setLockedToken('');
   setTransfer({bytes:0,total:0});
@@ -1596,11 +1677,12 @@ useEffect(()=>{
   request=controller;
   const {signal}=controller;
   setDraftBusy(true);
-  void loadSharedProject(token,signal,(bytes,total)=>{
+  const loading=watching?loadWatchProject(token,signal):loadSharedProject(token,signal,(bytes,total)=>{
    if(!signal.aborted)setTransfer({bytes,total});
-  }).then(({project,etag})=>{
+  }).then(result=>({...result,lazy:undefined}));
+  void loading.then(({project,etag,lazy})=>{
    if(signal.aborted)return;
-   applyStoredProject(project,null,'shared');
+   applyStoredProject(project,null,'shared',false,lazy);
    setShared({token,etag});
    setWatchLink('');setWatchPassword('');setEditTool(null);
    setShareConflict(false);
@@ -1764,14 +1846,14 @@ if(openingShare){
  </main>;
 }
 const previewContent=<>
-<div className="previewHeading"><h3>{viewOnly?'卒園ムービー':scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={normalizing||(analyzing||preparingPlates)&&!playing} onClick={startPreview}>{playing?'■ 停止':preparingPlates?'準備中…':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
+<div className="previewHeading"><h3>{viewOnly?'卒園ムービー':scrubScene?'🎥 全体プレビュー':openingStill?'🎬 オープニングプレビュー':endingStill?'🌷 エンディングプレビュー':'🎥 全体プレビュー'}</h3>{photos.length>0?<button type="button" disabled={normalizing||(analyzing||preparingPlates||watchMediaPending)&&!playing} onClick={startPreview}>{playing?'■ 停止':watchMediaPending?'読み込み中…':preparingPlates?'準備中…':audioInterrupted?'▶ 音声を再開':(previewPosition>0&&previewPosition<total||!scrubbing&&phase==='photos'&&editPage==='main')?'▶ ここから再生':'▶ 最初から再生'}</button>:null}</div><div className={'preview '+aspect}><div className={'previewFrame'+(openingStill?' openingStill':'')} style={{'--fade-seconds':(phase==='outro' ? 0.85 : fadeSeconds)+'s','--fade-delay':-sceneOffset+'s'} as CSSProperties}>
 {playing&&phase==='outro'&&endingTransition!=='none'&&photos.length>0?<div key={'ending-turn-'+sceneKey} className={endingTransition==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
   {previousImage&&outgoingImage(previousImage,lastMainPhoto)}
 </div>:null}
 {playing&&phase==='photos'&&playIndex===0&&((hasOpeningArtwork||openingClip?.kind==='video'&&lastVideoFrame)&&showTransitionUnderlay||intro>0&&transitionEffect==='page')?<div key={'intro-transition-'+sceneKey} className={transitionEffect==='page'?'albumFullPageTurn':'transitionUnderlay'} style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true">
- {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:openingClip?.kind==='video'&&lastVideoFrame?<img src={lastVideoFrame} alt=""/>:hasOpeningArtwork?<img className="openingTitleArtwork" src={openingClip?.url??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
+ {opening==='album'?<div className="albumTurnTitlePage"><span>{title}</span></div>:openingClip?.kind==='video'&&lastVideoFrame?<img src={lastVideoFrame} alt=""/>:hasOpeningArtwork?<img className="openingTitleArtwork" src={resolveWatchUrl(openingClip?.url)??graduationArtwork} alt=""/>:<div className="albumTurnPreviousPage"><div className="openingHeading">{title}</div></div>}
 </div>:null}
-{playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={photos[playIndex-1].url} alt="" style={{filter:toneFilter(photos[playIndex-1]),transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
+{playing&&phase==='photos'&&transitionEffect==='page'&&photos.length>0&&playIndex>0&&photos[playIndex-1]?<div key={'turn-'+sceneKey} className="albumFullPageTurn" style={{'--turn-offset':-sceneOffset+'s'} as CSSProperties} aria-hidden="true"><div className="albumTurnPreviousPage"><div className="albumTurnPhotoClip">{photos[playIndex-1].kind==='video'?<div className="albumTurnVideoPlaceholder">🎞️</div>:<img src={resolveWatchUrl(photos[playIndex-1].url)} alt="" style={{filter:toneFilter(photos[playIndex-1]),transform:'scale('+(photos[playIndex-1].zoom??1)+') translate('+(photos[playIndex-1].offsetX??0)+'%,'+(photos[playIndex-1].offsetY??0)+'%)'}}/>}</div>{photos[playIndex-1].caption?<div className="albumTurnCaption" style={{left:(photos[playIndex-1].captionX??50)+'%',top:(photos[playIndex-1].captionY??83)+'%',fontFamily:photos[playIndex-1].captionFont==='cursive'?'Yomogi, cursive':photos[playIndex-1].captionFont??'sans-serif',fontSize:(photos[playIndex-1].captionSize??22)+'px',fontWeight:photos[playIndex-1].captionWeight??700,color:photos[playIndex-1].captionColor??'#fff',background:photos[playIndex-1].captionBackground?'rgba(0,0,0,.58)':'transparent'}}>{photos[playIndex-1].caption}</div>:null}</div></div>:null}
 {showOpening&&opening==='album'?<div className="albumCustomTitle"><span>{title}</span></div>:null}
 {playing&&phase==='photos'&&playIndex>0&&showTransitionUnderlay&&previousPhoto.kind==='video'&&previousImage?
  <div key={'under-'+sceneKey} className="transitionUnderlay">{outgoingImage(previousImage,previousPhoto)}</div>:null}
@@ -1787,19 +1869,21 @@ const previewContent=<>
 }} onWaiting={stopAdjustedClipAudio} onSeeking={stopAdjustedClipAudio} onEmptied={stopAdjustedClipAudio} onSeeked={syncAdjustedClipAudio} onEnded={e=>{stopAdjustedClipAudio();finishTrimPreview(e.currentTarget)}} onPlaying={event=>{syncAdjustedClipAudio();if(playing&&playingVideo&&event.currentTarget.src===previewMedia?.url){setPreviewVideoScene(sceneKey);setPreviewVideoBlocked(false)}}} onError={()=>{if(playing&&playingVideo)setPreviewVideoBlocked(true)}} style={{pointerEvents:'none',filter:visibleCard?undefined:toneFilter(activePhoto),transform:'scale('+(visibleCard?1:activePhoto?.zoom??1)+') translate('+(visibleCard?0:activePhoto?.offsetX??0)+'%,'+(visibleCard?0:activePhoto?.offsetY??0)+'%)'}}/>
 </div>
 {previewLayers.map(({photo,role})=>{
- if(role==='previous')return outgoingImage(photo.url,photo,photo.id);
+ const imageUrl=resolveWatchUrl(photo.url);
+ if(!imageUrl)return null;
+ if(role==='previous')return outgoingImage(imageUrl,photo,photo.id);
  if(role==='next')return <div key={photo.id} className="scenePhoto" aria-hidden="true" style={{visibility:'hidden',pointerEvents:'none'}}>
-  <img src={photo.url} alt="" onLoad={event=>{void event.currentTarget.decode().catch(()=>{})}}/>
+  <img src={imageUrl} alt="" onLoad={event=>{void event.currentTarget.decode().catch(()=>{})}}/>
  </div>;
- return <div key={photo.id} onAnimationEnd={event=>{if(event.target===event.currentTarget&&['trCross','trWipe','trUp','trCircle','trFlash','trBlur'].includes(event.animationName))setSettledPhotoScene(sceneKey)}} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'&&!photoTransitionSettled?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={photo.url} alt="選択中の写真" style={{filter:toneFilter(photo),transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)'}} /></div>;
+ return <div key={photo.id} onAnimationEnd={event=>{if(event.target===event.currentTarget&&['trCross','trWipe','trUp','trCircle','trFlash','trBlur'].includes(event.animationName))setSettledPhotoScene(sceneKey)}} onPointerDown={e=>{if(!scrubbing&&editTool==='position')beginDrag(e,'photo')}} onPointerMove={moveDrag} onPointerUp={endDrag} onPointerCancel={endDrag} className={'scenePhoto '+' '+(playing&&phase==='photos'&&!photoTransitionSettled?'animate '+(transitionEffect==='page'?'albumStill':transitionEffect):'')+(editTool==='position'?' draggablePhoto':'')} style={{'--scene-duration':activeDuration+'s','--circle-duration':Math.min(.85,activeDuration/2)+'s'} as CSSProperties}><img src={imageUrl} alt="選択中の写真" style={{filter:toneFilter(photo),transform:'scale('+(photo.zoom??1)+') translate('+(photo.offsetX??0)+'%,'+(photo.offsetY??0)+'%)'}} /></div>;
 })}
 {!titleCardStill&&!visibleCard&&!activePhoto&&<span>{viewOnly?'ムービーに素材がありません':'上のボタンから写真や動画を追加できます'}</span>}
-{visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:null}
+{visibleCard?.kind==='image'&&!showEnding?<img className="openingTitleArtwork" src={resolveWatchUrl(visibleCard.url)} alt={visibleCard.name}/>:null}
 {(showOpening&&(opening==='none'||opening==='upload'&&!openingMedia)||showEnding&&(endingStyle==='none'||endingStyle==='upload'&&!endingMedia))?
  <span>{(showOpening?opening:endingStyle)==='none'?'なし':'画像または動画を選んでください'}</span>:null}
 {showOpening&&opening==='curtain'?<div key={'curtain-'+sceneKey} style={{'--opening-duration':intro+'s'} as React.CSSProperties} className={'curtainOverlay curtain-'+curtainColor}><div className="curtainPanel curtainLeft"/><div className="curtainPanel curtainRight"/><div className="curtainCaption">{title}</div></div>:null}
 {showEnding&&(endingStyle==='message'||endingStyle==='fuji_graduation'||visibleCard?.kind==='image')?<div key={'ending-'+sceneKey} className={'scenePhoto'+(playing?' animate '+(endingTransition==='page'?'albumStill':endingTransition):'')} style={{'--circle-duration':'.85s'} as CSSProperties}>
- {visibleCard?.kind==='image'?<img className="openingTitleArtwork" src={visibleCard.url} alt={visibleCard.name}/>:endingStyle==='fuji_graduation'?
+ {visibleCard?.kind==='image'?<img className="openingTitleArtwork" src={resolveWatchUrl(visibleCard.url)} alt={visibleCard.name}/>:endingStyle==='fuji_graduation'?
   <img className="openingTitleArtwork" src={new URL('./assets/graduation-crayon-ending.webp', import.meta.url).href} alt="たくさんの思い出をありがとう 令和9年 卒園式"/>:
   <div className="endingScreen endingStill"><div>Fin.</div><small>{ending}</small></div>}
 </div>:null}
@@ -1853,6 +1937,8 @@ if(viewOnly){
   <section className="panel">
    <h2>視聴専用</h2>
    <section className="sharedPreview" style={syncRhythm&&playing&&phase==='photos'&&!playingVideo?{'--beat-turn':Math.min(1.8,activeDuration*0.65)+'s','--beat-reveal':Math.min(0.85,activeDuration*0.6)+'s'} as CSSProperties:undefined}>{previewContent}</section>
+   {watchBuffering&&<p className="note" role="status">次の素材を読み込んでいます。再生は準備ができ次第続きます。</p>}
+   {watchError&&<div role="alert"><p className="note">{watchError}</p><button type="button" onClick={()=>{setWatchError('');setWatchRetry(n=>n+1)}}>素材の再試行</button></div>}
    <div className="actions"><button type="button" onClick={()=>{setPlaying(false);stopMusic();setRetryShare(n=>n+1)}} disabled={draftBusy}>最新版を読み込む</button></div>
    <p className="note">園児の写真・動画を含むため、リンクや映像をクラス外に共有しないでください。</p>
   </section>
