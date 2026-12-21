@@ -189,7 +189,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
  const stream=canvas.captureStream();
  let ac:AudioContext|null=null,interval:number|undefined,audio:Player|undefined,bgmGain:GainNode|null=null;
  let voiceSource:AudioBufferSourceNode|undefined;
- const extraTracks:{audio:Player;gain:GainNode;start:number;end:number;volume:number;fade:number;started:boolean}[]=[];
+ const extraTracks:{audio:Player;gain:GainNode;start:number;end:number;volume:number;started:boolean}[]=[];
  try{
   const hasSourceAudio=o.photos.some(p=>p.kind==='video'&&p.keepAudio!==false);
   if(o.voiceMix||(o.bgm!=='none'&&o.volume>0)||hasSourceAudio||(o.musicSwitches?.length??0)>0){
@@ -209,7 +209,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
     gain.gain.value=0;
     gain.connect(dest);
     const a=await musicPlayer(ac,gain,m.url,m.offset,m.cuts);
-    extraTracks.push({audio:a,gain,start:Math.max(0,m.start),end:next?Math.max(0,next.start):Infinity,volume:Math.max(0,Math.min(1,m.volume/100)),fade:Math.max(0,Math.min(5,m.fade)),started:false})}
+    extraTracks.push({audio:a,gain,start:Math.max(0,m.start),end:next?Math.max(0,next.start):Infinity,volume:Math.max(0,Math.min(1,m.volume/100)),started:false})}
    await ac.resume();
    dest.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
   }
@@ -244,8 +244,9 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    const elapsed=Math.min((performance.now()-start)/1000,total);const w=canvas.width,h=canvas.height;
    let pos=elapsed-intro,clipIndex=0;while(clipIndex<o.durations.length-1&&pos>=sceneDurations[clipIndex]){pos-=sceneDurations[clipIndex];clipIndex++}
    const clip=o.photos[clipIndex];
-   const musicLevel=levelAt(elapsed-intro)*o.volume/100;
-   if(extraTracks.length){for(const track of extraTracks){if(elapsed>=track.start&&!track.started){track.started=true;void track.audio.play().catch(()=>{})}if(elapsed>=track.end&&track.started){track.audio.pause()}const inRange=elapsed>=track.start&&elapsed<track.end;const fadeIn=track.fade>0?Math.min(1,Math.max(0,(elapsed-track.start)/track.fade)):1;const fadeOut=Number.isFinite(track.end)&&track.fade>0?Math.min(1,Math.max(0,(track.end-elapsed)/track.fade)):1;const target=inRange?track.volume*musicLevel*Math.min(fadeIn,fadeOut):0;track.gain.gain.setTargetAtTime(target,ac!.currentTime,.025)}}
+   const switchFade=(o.musicSwitches??[]).reduce((level,m)=>{const fade=Math.max(0,Math.min(5,Number(m.fade)||0));return fade>0?Math.min(level,Math.abs(elapsed-m.start)/fade):level},1);
+   const musicLevel=levelAt(elapsed-intro)*o.volume/100*switchFade;
+   if(extraTracks.length){for(const track of extraTracks){if(elapsed>=track.start&&!track.started){track.started=true;void track.audio.play().catch(()=>{})}if(elapsed>=track.end&&track.started){track.audio.pause()}const inRange=elapsed>=track.start&&elapsed<track.end;const target=inRange?track.volume*musicLevel:0;track.gain.gain.setTargetAtTime(target,ac!.currentTime,.025)}}
    if(audio && !musicStarted && elapsed>=(o.bgmStart??0)){
     musicStarted=true;
     void audio.play().catch(()=>{});
