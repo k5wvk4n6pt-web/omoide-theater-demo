@@ -134,6 +134,13 @@ function VoiceTrimEditor({clip,disabled,onChange}:{clip:VoiceMixClip;disabled:bo
   {notice?<p role="status">{notice}</p>:null}
  </div>;
 }
+// A restored mobile tab can retain an interrupted system audio session.
+function setPlaybackSession(active:boolean){
+ try{
+  const session=(navigator as Navigator & {audioSession?:{type:string}}).audioSession;
+  if(session)session.type=active?'playback':'auto';
+ }catch{/* Older browsers do not expose the Audio Session API. */}
+}
 function clearNowPlaying(){
  if(!('mediaSession' in navigator))return;
  try{
@@ -354,16 +361,17 @@ function releaseClipContext(){
  stopAdjustedClipAudio();
  const graph=previewClipAudio.current;
  previewClipAudio.current=null;
- if(graph)void graph.context.close().catch(()=>{});
+ if(graph){graph.context.onstatechange=null;if(graph.context.state!=='closed')void graph.context.close().catch(()=>{});}
 }
 useEffect(()=>()=>releaseClipContext(),[step]);
 
 function stopAdjustedClipAudio(){
  const graph=previewClipAudio.current;
  if(!graph?.source)return;
- graph.source.stop();
- graph.source.disconnect();
+ const source=graph.source;
  graph.source=undefined;
+ try{source.stop()}catch{/* May already have stopped during suspension. */}
+ source.disconnect();
   graph.gain.gain.cancelScheduledValues(graph.context.currentTime);
 }
 function syncAdjustedClipAudio(){
@@ -1065,6 +1073,7 @@ async function previewTrim(){
   video.pause();releaseClipContext();return;
  }
  setTrimPreviewError('');
+ setPlaybackSession(true);
  const start=visibleCard?0:activePhoto?.trimStart??0;
  const range={url:previewMedia.url,start,end:start+previewMedia.duration};
  const volume=visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume;
@@ -1099,6 +1108,7 @@ async function previewTrim(){
 function resumeBlockedPreview(){
  const video=previewVideo.current;
  if(!video)return;
+ setPlaybackSession(true);
  setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,!visibleCard&&activePhoto?.audioNormalized===true,activeAudioRange);
  void video.play().catch(()=>setPreviewVideoBlocked(true));
 }
@@ -1178,18 +1188,36 @@ useEffect(()=>{
   }
   stopMusic();
   releaseClipContext();
-  if(playing)setAudioInterrupted(true);
+  setPlaybackSession(false);
+  if(playing||audioInterrupted)setAudioInterrupted(true);
  };
-},[playing]);
+},[playing,audioInterrupted]);
 
 useEffect(()=>{
- const leave=()=>interruptPreview.current();
- const onVisibility=()=>{if(document.hidden)leave()};
+ // Reclaim audio after tab restoration, not just when the tab becomes hidden.
+ // No project state or media cache is reloaded.
+ let wasHidden=document.hidden;
+ const leave=()=>{wasHidden=true;interruptPreview.current()};
+ const restore=()=>{
+  if(document.hidden||!wasHidden)return;
+  wasHidden=false;
+  interruptPreview.current();
+ };
+ const onVisibility=()=>{if(document.hidden)leave();else restore()};
+ const onPageShow=(event:PageTransitionEvent)=>{if(event.persisted)wasHidden=true;restore()};
  document.addEventListener('visibilitychange',onVisibility);
+ document.addEventListener('freeze',leave);
+ document.addEventListener('resume',restore);
  window.addEventListener('pagehide',leave);
+ window.addEventListener('pageshow',onPageShow);
+ window.addEventListener('focus',restore);
  return ()=>{
   document.removeEventListener('visibilitychange',onVisibility);
+  document.removeEventListener('freeze',leave);
+  document.removeEventListener('resume',restore);
   window.removeEventListener('pagehide',leave);
+  window.removeEventListener('pageshow',onPageShow);
+  window.removeEventListener('focus',restore);
  };
 },[]);
 
@@ -1207,7 +1235,7 @@ function releaseMusicContext(){
  const ctx=soundCtx.current;
  soundCtx.current=null;
  bgmMaster.current=null;
- if(ctx&&ctx.state!=='closed')void ctx.close().catch(()=>{});
+ if(ctx){ctx.onstatechange=null;if(ctx.state!=='closed')void ctx.close().catch(()=>{});}
 }
 useEffect(()=>()=>{stopMusic();decodedSong.current=null},[step]);
 
@@ -1218,9 +1246,10 @@ function stopMusic(reason:'stop'|'reschedule'|'switch'='stop'){
  if(bgmDelay.current!==null){window.clearTimeout(bgmDelay.current);bgmDelay.current=null}
  previewBgmRequest.current++;
  if(previewBgmSource.current){
-  previewBgmSource.current.stop();
-  previewBgmSource.current.disconnect();
+  const source=previewBgmSource.current;
   previewBgmSource.current=null;
+  try{source.stop()}catch{/* A suspended audio source may already be stopped. */}
+  source.disconnect();
  }
  activeSwitchGain.current?.node.disconnect();
  activeSwitchGain.current=null;
@@ -1267,8 +1296,7 @@ function cutEditor(song:Song,track?:MusicSwitch){
   }
  };
  const listen=(cuts:Cut[],join?:number)=>{
-  stopMusic();
-  syncPreviewBgm(1);
+  resetAudioForPlayback();
   setMusicError('');
   void playPreviewAudio(song.url,0,track,{cuts,join});
  };
@@ -1315,6 +1343,19 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,prev
  }catch(error){
   if(request===previewBgmRequest.current){decodedSong.current=null;stopMusic();musicPlaybackError(error)}
  }
+}
+function resetAudioForPlayback(){
+ // Only called directly from a user playback gesture, never at a song boundary.
+ stopMusic();
+ previewVideo.current?.pause();
+ releaseClipContext();
+ setPlaybackSession(false);
+ setPlaybackSession(true);
+ syncPreviewBgm(1);
+}
+function auditionMusic(){
+ resetAudioForPlayback();
+ playMusic();
 }
 function playMusic(elapsed=0){
  stopMusic('switch');setMusicError('');
@@ -1433,7 +1474,7 @@ function startPreview(){
  const clip=nextPhase==='photos'?photos[nextIndex]:card;
  const lead=nextPhase==='photos'?videoLeads[nextIndex]??0:nextPhase==='outro'?endingLead:0;
  if(nextPhase!=='outro')setLastVideoFrame('');
- stopMusic();
+ resetAudioForPlayback();
  if(bgm!=='none'||orderedSwitches.length){
   try{void previewAudioContext().ctx.resume().catch(musicPlaybackError)}catch(error){musicPlaybackError(error)}
  }
@@ -2170,7 +2211,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 <option value="bright">明るい音色（試作用オリジナル音）</option>
 <option value="file">自分の音楽ファイル</option>
 <option value="none">音楽なし</option></select></label>
-<div className="actions"><button disabled={musicLoading||draftBusy} onClick={()=>(audioFile?switchInput:musicInput).current?.click()}>{audioFile?'＋ 曲を追加':'＋ 音楽ファイルを選ぶ'}</button><button disabled={playing||bgm==='none'||(bgm==='file'&&!audioFile)} onClick={()=>musicPlaying?stopMusic():playMusic()}>{musicPlaying?'■ BGM停止':'♪ BGMを試聴'}</button></div>
+<div className="actions"><button disabled={musicLoading||draftBusy} onClick={()=>(audioFile?switchInput:musicInput).current?.click()}>{audioFile?'＋ 曲を追加':'＋ 音楽ファイルを選ぶ'}</button><button disabled={playing||bgm==='none'||(bgm==='file'&&!audioFile)} onClick={()=>musicPlaying?stopMusic():auditionMusic()}>{musicPlaying?'■ BGM停止':'♪ BGMを試聴'}</button></div>
 {musicLoading?<p role="status">音楽を読み込み中…</p>:null}
 {audioFile?<div>
  <p className="note">1曲目：{audioFile.name}（{audioFile.seconds||'不明'}秒）</p>
