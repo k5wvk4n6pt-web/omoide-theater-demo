@@ -690,3 +690,7 @@ input[type="file"][hidden]{display:none!important}
 .preview{position:relative;isolation:isolate;clip-path:inset(0 round 12px)}
 .previewFrame{overflow:hidden;contain:paint}
 .scenePhoto>img,.underlayClip>img{display:block;min-width:0;min-height:0}
+
+/* Reach the top of long editing pages without changing the active section. */
+.pageTopButton{position:fixed;right:max(12px,calc((100vw - 700px)/2 + 12px));bottom:calc(14px + env(safe-area-inset-bottom,0px));z-index:30;min-height:44px;padding:9px 13px;border:1px solid #c9a8bb;border-radius:24px;background:#fffafc;color:#844263;font-size:13px;font-weight:700;box-shadow:0 3px 12px #53334524;white-space:nowrap}
+.pageTopButton:focus-visible{outline:2px solid #844263;outline-offset:3px}
