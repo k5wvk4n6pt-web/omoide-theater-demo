@@ -564,7 +564,7 @@ const preloadedSong=useRef<{key:string;buffer:Promise<AudioBuffer>}|null>(null);
 const soundCtx=useRef<AudioContext|null>(null);
 const bgmMaster=useRef<GainNode|null>(null);
 const synthOutput=useRef<GainNode|null>(null);
-const activeSwitchGain=useRef<{id:string;node:GainNode}|null>(null);
+const activeSwitchGain=useRef<{id:string;node:GainNode;fadeNode?:GainNode}|null>(null);
 const synthTimer=useRef<number|null>(null);
 const [bgm,setBgm]=useState<'none'|'gentle'|'bright'|'file'>('gentle');
 const [musicLoading,setMusicLoading]=useState(false);
@@ -1306,6 +1306,7 @@ function stopMusic(reason:'stop'|'reschedule'|'switch'='stop'){
   source.disconnect();
  }
  activeSwitchGain.current?.node.disconnect();
+ activeSwitchGain.current?.fadeNode?.disconnect();
  activeSwitchGain.current=null;
  if(synthTimer.current!==null){window.clearInterval(synthTimer.current);synthTimer.current=null}
  synthOutput.current?.disconnect();synthOutput.current=null;
@@ -1366,7 +1367,7 @@ function preloadSwitch(m:MusicSwitch){
  preloadedSong.current={key,buffer};
  void buffer.catch(()=>{if(preloadedSong.current?.buffer===buffer)preloadedSong.current=null});
 }
-async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,preview?:{cuts:Cut[];join?:number}){
+async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,preview?:{cuts:Cut[];join?:number},fadeElapsed?:number){
  const request=++previewBgmRequest.current;
  try{
   const {ctx,master}=previewAudioContext();
@@ -1392,8 +1393,23 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,prev
   if(track){
    const gain=ctx.createGain();
    gain.gain.value=track.volume/100;
-   source.connect(gain);gain.connect(master);
-   activeSwitchGain.current={id:track.id,node:gain};
+   source.connect(gain);
+   if(fadeElapsed!==undefined&&!preview){
+    // Fade the new source on its own audio clock, not the photo/timer clock.
+    // A slow decode or a late timeout must never consume the fade-in.
+    const fade=ctx.createGain();
+    const duration=readSwitchFade(track,'in');
+    const progress=Math.max(0,fadeElapsed);
+    const now=ctx.currentTime;
+    fade.gain.setValueAtTime(duration>0?Math.min(1,progress/duration):1,now);
+    if(duration>progress)fade.gain.linearRampToValueAtTime(1,now+duration-progress);
+    gain.connect(fade);fade.connect(master);
+    activeSwitchGain.current={id:track.id,node:gain,fadeNode:fade};
+    syncPreviewBgm(levelAt(Math.max(0,(performance.now()-previewEpoch.current)/1000)));
+   }else{
+    gain.connect(master);
+    activeSwitchGain.current={id:track.id,node:gain};
+   }
   }else source.connect(master);
   if(preview?.join!==undefined){
    const from=Math.max(0,preview.join-3);
@@ -1578,7 +1594,7 @@ function scheduleMusic(position:number){
    return;
   }
   syncPreviewBgm(levelAt(switchAt(m)+elapsed));
-  void playPreviewAudio(m.url,m.offset+elapsed-delay,m);
+  void playPreviewAudio(m.url,m.offset+elapsed-delay,m,undefined,elapsed-delay);
  }
  if(activeSwitch)startSwitch(activeSwitch,position-switchAt(activeSwitch));
  else if(position>=bgmStart)playMusic(position-bgmStart);
@@ -1953,8 +1969,13 @@ useEffect(()=>{
 const levelAt=useMemo(()=>{
  const videoLevel=videoBgmLevel([openingClip,...photos,endingClip],[intro,...sceneDurations,outro],pauseBgmDuringVideo,videoFade);
  const boundaries=musicSwitches.map(m=>({at:switchAt(m),track:m}));
- return (position:number)=>videoLevel(position)*boundaries.reduce((level,{at,track})=>
-  Math.min(level,switchFadeLevel(position,at,track)),1);
+ return (position:number)=>videoLevel(position)*boundaries.reduce((level,{at,track})=>{
+  // The active next song already has its own fade-in gain. Keep the
+  // silence, outgoing fades and video fades on the movie timeline.
+  const sourceFade=activeSwitchGain.current?.id===track.id&&activeSwitchGain.current?.fadeNode;
+  const boundaryLevel=sourceFade&&position>=at+readSwitchDelay(track)?1:switchFadeLevel(position,at,track);
+  return Math.min(level,boundaryLevel);
+ },1);
 },[openingClip,photos,endingClip,intro,sceneDurations,outro,pauseBgmDuringVideo,videoFade,musicSwitches,sceneStarts]);
 useEffect(()=>{
  if(!playing){syncPreviewBgm(1);return}
