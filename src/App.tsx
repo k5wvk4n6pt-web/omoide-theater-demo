@@ -560,6 +560,7 @@ const musicInput=useRef<HTMLInputElement>(null);
 const previewBgmSource=useRef<AudioBufferSourceNode|null>(null);
 const previewBgmRequest=useRef(0);
 const decodedSong=useRef<{key:string;buffer:Promise<AudioBuffer>}|null>(null);
+const preloadedSong=useRef<{key:string;buffer:Promise<AudioBuffer>}|null>(null);
 const soundCtx=useRef<AudioContext|null>(null);
 const bgmMaster=useRef<GainNode|null>(null);
 const synthOutput=useRef<GainNode|null>(null);
@@ -1311,6 +1312,7 @@ function stopMusic(reason:'stop'|'reschedule'|'switch'='stop'){
  if(clearSwitches)previewBgmLevel.current=1;
  setMusicPlaying(false);
  if(reason==='stop'){
+  preloadedSong.current=null;
   releaseMusicContext();
   clearNowPlaying();
  }
@@ -1355,6 +1357,15 @@ function cutEditor(song:Song,track?:MusicSwitch){
  };
  return <MusicCuts key={song.url} song={song} change={change} listen={listen} stop={()=>stopMusic()} playing={musicPlaying}/>;
 }
+function preloadSwitch(m:MusicSwitch){
+ const ctx=soundCtx.current;
+ if(!ctx||ctx.state==='closed')return;
+ const key=JSON.stringify([m.url,m.cuts]);
+ if(decodedSong.current?.key===key||preloadedSong.current?.key===key)return;
+ const buffer=loadSong(ctx,m.url,m.cuts);
+ preloadedSong.current={key,buffer};
+ void buffer.catch(()=>{if(preloadedSong.current?.buffer===buffer)preloadedSong.current=null});
+}
 async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,preview?:{cuts:Cut[];join?:number}){
  const request=++previewBgmRequest.current;
  try{
@@ -1365,7 +1376,8 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,prev
   const cuts=preview?.cuts??(track?track.cuts:audioFile?.cuts);
   const key=JSON.stringify([url,cuts]);
   if(decodedSong.current?.key!==key){
-   const buffer=loadSong(ctx,url,cuts);
+   const buffer=preloadedSong.current?.key===key?preloadedSong.current.buffer:loadSong(ctx,url,cuts);
+   if(preloadedSong.current?.key===key)preloadedSong.current=null;
    decodedSong.current={key,buffer};
    void buffer.catch(()=>{if(decodedSong.current?.buffer===buffer)decodedSong.current=null});
   }
@@ -1388,7 +1400,8 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,prev
    const until=Math.min(buffer.duration,preview.join+3);
    source.start(0,from,until-from);
   }else{
-   const delay=preview?0:ctx.currentTime-started;
+   // At a BGM switch, never skip the introduction because audio decoding took time.
+   const delay=preview||track?0:ctx.currentTime-started;
    source.start(0,(offset+delay)%buffer.duration);
   }
   previewBgmSource.current=source;
@@ -1556,9 +1569,11 @@ function scheduleMusic(position:number){
   const delay=readSwitchDelay(m);
   if(elapsed<delay){
    syncPreviewBgm(0);
+   preloadSwitch(m);
    bgmDelay.current=window.setTimeout(()=>{
     bgmDelay.current=null;
-    startSwitch(m,Math.max(delay,(performance.now()-previewEpoch.current)/1000-switchAt(m)));
+    // The silent gap is not part of the next song's playback position.
+    startSwitch(m,delay);
    },(delay-elapsed)*1000);
    return;
   }
@@ -1570,7 +1585,12 @@ function scheduleMusic(position:number){
  else bgmDelay.current=window.setTimeout(()=>{bgmDelay.current=null;playMusic();syncPreviewBgm(previewBgmLevel.current)},(bgmStart-position)*1000);
  for(const m of orderedSwitches){
   const at=switchAt(m);
-  if(at>position)switchTimers.current.push(window.setTimeout(()=>startSwitch(m,0),(at-position)*1000));
+  if(at>position){
+   const lead=Math.max(0,at-position-8);
+   if(lead>0)switchTimers.current.push(window.setTimeout(()=>preloadSwitch(m),lead*1000));
+   else preloadSwitch(m);
+   switchTimers.current.push(window.setTimeout(()=>startSwitch(m,0),(at-position)*1000));
+  }
  }
 }
 // Compare only assets and settings that are actually saved, not the preview state.
