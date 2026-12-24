@@ -25,6 +25,19 @@ type CardMedia={id:string;name:string;kind:'image'|'video';url:string;duration:n
 const cardFileId=(side:CardSide)=>'title-card:'+side;
 const compactMediaButton:CSSProperties={flex:'1 1 0',minWidth:0,minHeight:44,padding:'9px 3px',fontSize:'clamp(12px,3.5vw,16px)',lineHeight:1.3,whiteSpace:'nowrap',borderRadius:12};
 const defaultPhotoDuration=3;
+function PageTopButton(){
+ const [visible,setVisible]=useState(()=>window.scrollY>320);
+ useEffect(()=>{
+  const update=()=>setVisible(window.scrollY>320);
+  update();
+  window.addEventListener('scroll',update,{passive:true});
+  return()=>window.removeEventListener('scroll',update);
+ },[]);
+ return visible?<button type="button" className="pageTopButton" onClick={()=>window.scrollTo({top:0,behavior:window.matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'})}>↑ ページトップへ</button>:null;
+}
+function readEndingDuration(value:unknown){
+ return typeof value==='number'&&Number.isFinite(value)&&value>=1&&value<=30?value:6;
+}
 
 type SubtitleCue={id:string;text:string;start:number;end:number};
 type MusicSwitch=Song & {reuseMain?:boolean;id:string;start:number;anchor:'time'|'photo';photoId?:string;offset:number;volume:number;fade:number;fadeOut?:number;fadeIn?:number;syncRhythm?:boolean;photoBeats?:BeatCount;rhythmShift?:number};
@@ -314,6 +327,7 @@ const [sticker,setSticker]=useState('none');
 const [curtainColor,setCurtainColor]=useState<'red'|'pink'|'navy'|'gold'>('red');
 const [opening,setOpening]=useState<'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload'>('fuji_graduation');
 const [openingDuration,setOpeningDuration]=useState(6);
+const [endingDuration,setEndingDuration]=useState(6);
 const [openingMedia,setOpeningMedia]=useState<CardMedia|null>(null);
 const [endingMedia,setEndingMedia]=useState<CardMedia|null>(null);
 const [cardError,setCardError]=useState('');
@@ -577,7 +591,7 @@ const [syncRhythm,setSyncRhythm]=useState(false);
 const manualIntro=opening==='none'?0:opening==='upload'?openingClip?.duration??0:openingDuration;
 const baseIntro=syncRhythm&&manualIntro>0&&openingClip?.kind!=='video'?6:manualIntro;
 const endingLead=endingClip?pageTurnVideoLead({...endingClip,effect:endingTransition},photos.length>0):0;
-const outro=endingStyle==='none'?0:endingStyle==='upload'?(endingClip?.duration??0)+endingLead:6;
+const outro=endingStyle==='none'?0:endingStyle==='upload'?(endingClip?.duration??0)+endingLead:endingDuration;
 const playingCard=phase==='intro'?openingClip:phase==='outro'?endingClip:null;
 const playingVideo=phase==='photos'?photos[playIndex]?.kind==='video':playingCard?.kind==='video';
 const baseDurations=useMemo(()=>{
@@ -1518,8 +1532,8 @@ function scheduleMusic(position:number){
  const saveCards=useMemo(()=>([openingMedia,endingMedia]).filter((media):media is CardMedia=>media!==null),[openingMedia,endingMedia]);
  const projectSettings=useMemo(()=>{
   const cards=saveCards;
-  return {syncRhythm,photoBeats:beatCount,musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo,videoFade};
- },[syncRhythm,beatCount,audioFile,saveCards,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches,pauseBgmDuringVideo,videoFade]);
+  return {syncRhythm,photoBeats:beatCount,musicCuts:audioFile?.cuts,cardMedia:cards.map(({url,...media})=>media),title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,endingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches:musicSwitches.map(({url,...m})=>m),pauseBgmDuringVideo,videoFade};
+ },[syncRhythm,beatCount,audioFile,saveCards,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,openingDuration,endingDuration,mode,musicSeconds,duration,aspect,bgm,volume,bgmStart,bgmOffset,musicSwitches,pauseBgmDuringVideo,videoFade]);
  const saveSignature=useMemo(()=>JSON.stringify({photos,audio:audioFile,switches:musicSwitches,cards:saveCards,settings:projectSettings}),[photos,audioFile,musicSwitches,saveCards,projectSettings]);
  const localHasChanges=localSaveSignature!==saveSignature;
  const sharedHasChanges=sharedSaveSignature!==saveSignature;
@@ -1595,6 +1609,7 @@ function applyStoredProject(draft:StoredProject,targetId:string|null,source:'loc
   setSyncRhythm(v.syncRhythm===true);
   setBeatCount(readBeatCount(v.photoBeats??(v.beatCount===1?1:8)));
   setOpeningDuration(typeof v.openingDuration==="number" && v.openingDuration>=1 && v.openingDuration<=30 ? v.openingDuration : 6);
+  setEndingDuration(readEndingDuration(v.endingDuration));
   setTitle(v.title as string);setEnding(v.ending as string);setEndingTransition(readEndingTransition(v.endingTransition));setEndingStyle(v.endingStyle==='fuji_graduation'||v.endingStyle==='none'||v.endingStyle==='upload'?v.endingStyle:'message');setSticker(v.sticker as string);setCurtainColor((v.curtainColor as typeof curtainColor)||'red');setOpening((v.opening as typeof opening)||(v.theme==='theater'?'curtain':'fade'));setMode(v.mode as typeof mode);setMusicSeconds(v.musicSeconds as number);setDuration(v.duration as number);setAspect(v.aspect as typeof aspect);setBgm(v.bgm as typeof bgm);setVolume(v.volume as number);setBgmStart(Math.max(0,Number(v.bgmStart)||0));setBgmOffset(Math.max(0,Number(v.bgmOffset)||0));setPauseBgmDuringVideo(v.pauseBgmDuringVideo!==false);setVideoFade(readVideoFade(v.videoFade));
   function restoreCard(side:CardSide):CardMedia|null{
    const id=cardFileId(side);
@@ -1769,7 +1784,7 @@ async function eraseProject(targetId:string){
 async function copyProject(targetId:string){
  try{await duplicateProject(targetId,id());await refreshProjects();setDraftInfo('作品を複製しました')}catch{setDraftInfo('複製できませんでした')}
 }
-function newProject(){pendingSaveBaseline.current={source:'new',targetId:null};setNormalizeIds(null);setNormalizeNotice('');setVideoFade(defaultVideoFade);setPauseBgmDuringVideo(true);setSyncRhythm(false);setBeatCount(8);setOpeningDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();trackUsage('start');setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
+function newProject(){pendingSaveBaseline.current={source:'new',targetId:null};setNormalizeIds(null);setNormalizeNotice('');setVideoFade(defaultVideoFade);setPauseBgmDuringVideo(true);setSyncRhythm(false);setBeatCount(8);setOpeningDuration(6);setEndingDuration(6);setMixResult(null);setMixOpen(false);setMixVideos([]);setMixImage(null);setMixMode('together');setMixNotice('');openingRequest.current++;endingRequest.current++;setOpeningMedia(null);setEndingMedia(null);setCardError('');leaveSharedProject();trackUsage('start');setPlaying(false);setPreviewPosition(0);setScrubbing(false);stopMusic();setPhotos([]);setProjectId(null);setSelected(0);setUndoStack([]);setRedoStack([]);setAudioFile(null);setMusicSwitches([]);setTitle('');setOpening('fuji_graduation');setEndingStyle('message');setEndingTransition('none');setEnding('ありがとう、たくさんの思い出');setEditPage('opening');setStep('edit');setDraftInfo('')}
 
 async function makeMovie(){
  if(!photos.length||exporting||normalizing)return;
@@ -1780,7 +1795,7 @@ async function makeMovie(){
  setPlaying(false);stopMusic();setExportError('');setExportProgress(0);setExporting(true);
  try{
   const {exportMovie}=await import('./exportMovie');
-  const {blob,extension}=await exportMovie({rhythmFades:rhythmBeats.map(beats=>beats?fadeLength(beats):undefined),photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingDuration:intro,openingMedia:openingClip?{...openingClip,duration:intro}:null,endingMedia:endingClip,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,musicCuts:audioFile?.cuts,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,videoFade,onProgress:setExportProgress});
+  const {blob,extension}=await exportMovie({rhythmFades:rhythmBeats.map(beats=>beats?fadeLength(beats):undefined),photos:photos.map(p=>({...p,sticker:p.sticker??sticker})),durations:computed,openingDuration:intro,openingMedia:openingClip?{...openingClip,duration:intro}:null,endingMedia:endingClip,endingDuration,title,ending,endingStyle,endingTransition,sticker,curtainColor,opening,aspect,bgm,audioUrl:audioFile?.url,musicCuts:audioFile?.cuts,volume,bgmStart,bgmOffset,musicSwitches:orderedSwitches.map(m=>({...m,start:switchAt(m)})),pauseBgmDuringVideo,videoFade,onProgress:setExportProgress});
   if(exportUrl.current)URL.revokeObjectURL(exportUrl.current);
   const url=URL.createObjectURL(blob);exportUrl.current=url;
   setExportResult({url,name:'omoide-theater.'+extension,blob});
@@ -2012,6 +2027,7 @@ if(viewOnly){
    <div className="actions"><button type="button" onClick={()=>{setPlaying(false);stopMusic();setRetryShare(n=>n+1)}} disabled={draftBusy}>最新版を読み込む</button></div>
    <p className="note">園児の写真・動画を含むため、リンクや映像をクラス外に共有しないでください。</p>
   </section>
+ <PageTopButton/>
  </main>;
 }
 return <main className={step==='home'?'theaterHome':'theaterEditor'}>
@@ -2262,6 +2278,15 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </select>
 </label>:null}
 {endingStyle==='upload'?cardPicker('ending',endingMedia):null}
+{endingStyle!=='none'&&(endingStyle!=='upload'||endingMedia?.kind==='image')&&
+ <label>エンディングの表示時間：{endingStyle==='upload'?endingMedia!.duration:endingDuration}秒
+  <input type="range" min="1" max="30" step="1" value={endingStyle==='upload'?endingMedia!.duration:endingDuration} disabled={playing||exporting} onChange={event=>{
+   const seconds=event.currentTarget.valueAsNumber;
+   if(endingStyle==='upload'&&endingMedia?.kind==='image')setEndingMedia({...endingMedia,duration:seconds});
+   else setEndingDuration(seconds);
+   setScrubbing(false);setPreviewPosition(outroStart);
+  }}/>
+ </label>}
 {endingStyle==='message' ? <label>最後に表示するメッセージ<textarea rows={2} maxLength={70} value={ending} onChange={e=>setEnding(e.target.value)} placeholder="ありがとう、たくさんの思い出"/></label> : null}
 </section><div className="editPageActions"><button onClick={()=>setEditPage('main')}>← 本編</button><button className="primary" onClick={()=>setEditPage('finish')}>次へ：完成・保存 →</button></div></>:null}{editPage==='finish'?<><h3>ムービーの長さ</h3><div className="mode"><label><input type="radio" checked={mode==='photo'} onChange={()=>setMode('photo')}/> 写真の表示時間を基準</label><label><input type="radio" checked={mode==='music'} onChange={()=>setMode('music')}/> 音楽の長さを基準</label></div>{mode==='photo'?<label>新しく追加する写真の初期表示時間：{duration}秒<input type="range" min="2" max="15" value={duration} onChange={e=>setDuration(Number(e.target.value))}/><button className="small" onClick={()=>setPhotos(p=>p.map(x=>({...x,duration})))}>全写真に適用</button></label>:<label>音楽の使用時間（秒）<input type="number" min="15" max="3600" value={musicSeconds} onChange={e=>setMusicSeconds(Math.max(15,Number(e.target.value)||15))}/></label>}<div className="summary">完成予定時間：約 {Math.floor(total/60)}分{Math.round(total%60)}秒（オープニング・エンディングを含む）</div><label>タイトル<input value={title} onChange={e=>setTitle(e.target.value)}/></label><section className="exportBox"><h3>🎬 動画を書き出す（試験機能）</h3>
 <p className="note">動画の元音声を残すか選べます。BGMと同時に流れる場合は音量にご注意ください。作成には動画の長さと同じ程度の時間がかかります。</p>
@@ -2276,5 +2301,6 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  : '共有メニューに「ビデオを保存」が表示される場合は、写真アプリにも保存できます。'}</p></div>:null}
 </section><div className="editPageActions"><button onClick={()=>setEditPage('ending')}>← エンディング</button></div></>:null}<button className="secondary" disabled={importing||draftBusy} onClick={()=>{leaveSharedProject();setImportNotice('');setStep('home')}}>ホームに戻る</button></section>:null}
 <input ref={switchInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden onChange={e=>{void importMusic(e.target.files,true);e.target.value=''}}/><input ref={musicInput} type="file" accept="audio/*,.mp3,.m4a,.wav,.aac" hidden onChange={e=>{void importMusic(e.target.files);e.target.value=''}}/>
+<PageTopButton key={step==='edit'?editPage:'home'}/>
 {step!=='home'?<footer className="graduationEditorFooter"><img src={editorLandscape} width={551} height={1536} alt=""/><span className="graduationEditorVersion">おもいでシアター · 試作版 v0.0</span></footer>:null}</main>
 }
