@@ -100,7 +100,7 @@ export async function analyzeSong(song:Song):Promise<Rhythm>{
  return {length:buffer.duration,period,downbeat:downbeat+barStart*period};
 }
 
-type Scene={duration:number;rhythmDuration?:number;lead:number;fixed:boolean;midpoint:number};
+type Scene={duration:number;rhythmDuration?:number;durationOverride?:number;lead:number;fixed:boolean;midpoint:number};
 
 export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],tracks:Track[],beats:BeatCount,defaultEnabled=true){
  const timed=tracks.filter(track=>track.page===undefined).sort((a,b)=>a.start-b.start);
@@ -143,7 +143,9 @@ export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],t
   const count=trackBeats(track);
   rhythmBeats.push(scene.fixed?null:count);
   let duration=!scene.fixed&&count?(scene.rhythmDuration??scene.duration):scene.duration;
-  if(!scene.fixed){
+  if(!scene.fixed&&typeof scene.durationOverride==='number'&&Number.isFinite(scene.durationOverride)){
+   duration=Math.max(.5,Math.min(30,scene.durationOverride));
+  }else if(!scene.fixed){
    const nextMidpoint=anchored.has(index+1)?0:midpoint(scenes[index+1],count);
    const beat=track&&count?boundary(track,time+midpoint(scene,count),false,count):undefined;
    const switchTime=timed[next]?.start??Infinity;
