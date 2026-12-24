@@ -12,7 +12,7 @@ export function sceneFadeSeconds(duration:number,rhythmFade?:number){
 
 type Accent={time:number;strength:number};
 type Rhythm={length:number;period:number;downbeat:number};
-type Track={start:number;page?:number;offset:number;rhythm?:Rhythm};
+type Track={start:number;page?:number;offset:number;rhythm?:Rhythm;beats?:BeatCount|null};
 
 export async function analyzeSong(song:Song):Promise<Rhythm>{
  const context=new OfflineAudioContext(1,1,22050);
@@ -100,9 +100,9 @@ export async function analyzeSong(song:Song):Promise<Rhythm>{
  return {length:buffer.duration,period,downbeat:downbeat+barStart*period};
 }
 
-type Scene={duration:number;lead:number;fixed:boolean;midpoint:number};
+type Scene={duration:number;rhythmDuration?:number;lead:number;fixed:boolean;midpoint:number};
 
-export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],tracks:Track[],beats:BeatCount){
+export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],tracks:Track[],beats:BeatCount,defaultEnabled=true){
  const timed=tracks.filter(track=>track.page===undefined).sort((a,b)=>a.start-b.start);
  const anchored=new Map(tracks.filter(track=>track.page!==undefined).map(track=>[track.page,track]));
  let track:Track|undefined;
@@ -110,47 +110,53 @@ export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],t
  function advance(time:number){
   while(next<timed.length&&timed[next].start<=time)track=timed[next++];
  }
- function boundary(track:Track,time:number,nearest:boolean){
+ function trackBeats(track:Track|undefined){return track?(track.beats===undefined?beats:track.beats):defaultEnabled?beats:null;}
+ function midpoint(scene:Scene|undefined,count:BeatCount|null){return scene?.midpoint&&count?fadeLength(count)/2:0;}
+ function boundary(track:Track,time:number,nearest:boolean,countBeats:BeatCount){
   if(!track.rhythm)return;
   const {period,downbeat,length}=track.rhythm;
   // Start on a bar line, then allow two or four full bars per photo.
-  const spacing=period*Math.min(beats,4);
+  const spacing=period*Math.min(countBeats,4);
   const origin=track.start-track.offset;
   const loop=length===Infinity?0:Math.floor((time-origin)/length)*length;
   const first=origin+loop+downbeat;
   const count=(time-first)/spacing;
-  const index=nearest?Math.round(count):Math.round(count)+Math.max(1,beats/4);
+  const index=nearest?Math.round(count):Math.round(count)+Math.max(1,countBeats/4);
   return first+index*spacing;
  }
  let intro=opening;
  advance(opening);
- if(track&&opening>0&&!videoOpening&&scenes.length&&!scenes[0].fixed&&!anchored.has(0)){
-  const midpoint=scenes[0].midpoint;
-  const beat=boundary(track,opening+midpoint,true);
-  if(beat!==undefined&&beat-midpoint>=Math.max(0.5,track.start)&&beat-midpoint<(timed[next]?.start??Infinity)){
-   intro=beat-midpoint;
+ const openingBeats=trackBeats(track);
+ if(track&&openingBeats&&opening>0&&!videoOpening&&scenes.length&&!scenes[0].fixed&&!anchored.has(0)){
+  const half=midpoint(scenes[0],openingBeats);
+  const beat=boundary(track,opening+half,true,openingBeats);
+  if(beat!==undefined&&beat-half>=Math.max(0.5,track.start)&&beat-half<(timed[next]?.start??Infinity)){
+   intro=beat-half;
   }
  }
  let time=intro;
+ const rhythmBeats:(BeatCount|null)[]=[];
  const computed=scenes.map((scene,index)=>{
   advance(time);
   const change=anchored.get(index);
   if(change)track={...change,start:time};
-  let duration=scene.duration;
+  const count=trackBeats(track);
+  rhythmBeats.push(scene.fixed?null:count);
+  let duration=!scene.fixed&&count?(scene.rhythmDuration??scene.duration):scene.duration;
   if(!scene.fixed){
-   const nextMidpoint=anchored.has(index+1)?0:scenes[index+1]?.midpoint??0;
-   const beat=track&&boundary(track,time+scene.midpoint,false);
+   const nextMidpoint=anchored.has(index+1)?0:midpoint(scenes[index+1],count);
+   const beat=track&&count?boundary(track,time+midpoint(scene,count),false,count):undefined;
    const switchTime=timed[next]?.start??Infinity;
-   if(beat!==undefined&&track?.rhythm){
-    const minimum=Math.max(0.14,track.rhythm.period*beats*0.5);
+   if(beat!==undefined&&track?.rhythm&&count){
+    const minimum=Math.max(0.14,track.rhythm.period*count*0.5);
     // Avoid flashing a photo briefly just before a timed music change.
     const end=switchTime-time>=minimum?Math.min(beat-nextMidpoint,switchTime):beat-nextMidpoint;
     duration=end-time;
-    if(duration<0.14)duration+=track.rhythm.period*beats;
+    if(duration<0.14)duration+=track.rhythm.period*count;
    }else if(switchTime-time>=0.14)duration=Math.min(duration,switchTime-time);
   }
   time+=duration+scene.lead;
   return duration;
  });
- return {intro,computed};
+ return {intro,computed,rhythmBeats};
 }
