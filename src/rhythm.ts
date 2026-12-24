@@ -12,7 +12,7 @@ export function sceneFadeSeconds(duration:number,rhythmFade?:number){
 
 type Accent={time:number;strength:number};
 type Rhythm={length:number;period:number;downbeat:number};
-type Track={start:number;page?:number;offset:number;rhythm?:Rhythm;beats?:BeatCount|null};
+type Track={start:number;page?:number;offset:number;rhythm?:Rhythm;beats?:BeatCount|null;shift?:number};
 
 export async function analyzeSong(song:Song):Promise<Rhythm>{
  const context=new OfflineAudioContext(1,1,22050);
@@ -119,7 +119,9 @@ export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],t
   const spacing=period*Math.min(countBeats,4);
   const origin=track.start-track.offset;
   const loop=length===Infinity?0:Math.floor((time-origin)/length)*length;
-  const first=origin+loop+downbeat;
+  // Shift the photo beat grid, not the track's actual playback start.
+  const shift=typeof track.shift==='number'&&Number.isFinite(track.shift)?Math.max(-2,Math.min(2,track.shift)):0;
+  const first=origin+loop+downbeat+period*shift;
   const count=(time-first)/spacing;
   const index=nearest?Math.round(count):Math.round(count)+Math.max(1,countBeats/4);
   return first+index*spacing;
