@@ -827,6 +827,13 @@ async function uploadCard(side:CardSide,file:File|undefined){
   if(sequence===request.current)setCardError(error instanceof Error?error.message:'素材を読み込めませんでした。');
  }
 }
+function changeEndingDuration(value:number){
+ if(!Number.isFinite(value)||playing||exporting)return;
+ const seconds=Math.round(Math.min(30,Math.max(1,value))*10)/10;
+ if(endingStyle==='upload'&&endingMedia?.kind==='image')setEndingMedia({...endingMedia,duration:seconds});
+ else setEndingDuration(seconds);
+ setScrubbing(false);setPreviewPosition(outroStart);
+}
 function cardPicker(side:CardSide,media:CardMedia|null){
  return <><label>画像・動画を選ぶ
   <input type="file" accept="image/*,video/*,.mov,.mp4,.m4v,.webm" onChange={e=>{
@@ -2279,14 +2286,20 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 </label>:null}
 {endingStyle==='upload'?cardPicker('ending',endingMedia):null}
 {endingStyle!=='none'&&(endingStyle!=='upload'||endingMedia?.kind==='image')&&
- <label>エンディングの表示時間：{endingStyle==='upload'?endingMedia!.duration:endingDuration}秒
-  <input type="range" min="1" max="30" step="1" value={endingStyle==='upload'?endingMedia!.duration:endingDuration} disabled={playing||exporting} onChange={event=>{
-   const seconds=event.currentTarget.valueAsNumber;
-   if(endingStyle==='upload'&&endingMedia?.kind==='image')setEndingMedia({...endingMedia,duration:seconds});
-   else setEndingDuration(seconds);
-   setScrubbing(false);setPreviewPosition(outroStart);
-  }}/>
- </label>}
+ <>
+ <label>エンディングの表示時間：{(endingStyle==='upload'?endingMedia!.duration:endingDuration).toFixed(1)}秒
+  <input type="range" min="1" max="30" step="0.1" value={endingStyle==='upload'?endingMedia!.duration:endingDuration} disabled={playing||exporting} onChange={event=>changeEndingDuration(event.currentTarget.valueAsNumber)}/>
+ </label>
+ <label>秒数を直接入力
+  <input type="number" inputMode="decimal" min="1" max="30" step="0.1" key={endingStyle+':'+(endingStyle==='upload'?endingMedia!.duration:endingDuration)} defaultValue={(endingStyle==='upload'?endingMedia!.duration:endingDuration).toFixed(1)} disabled={playing||exporting} onBlur={event=>{
+   const input=event.currentTarget;
+   const previous=endingStyle==='upload'?endingMedia!.duration:endingDuration;
+   const value=input.valueAsNumber;
+   if(Number.isFinite(value)){const seconds=Math.round(Math.min(30,Math.max(1,value))*10)/10;input.value=seconds.toFixed(1);if(seconds!==previous)changeEndingDuration(seconds);}
+   else input.value=previous.toFixed(1);
+  }} onKeyDown={event=>{if(event.key==='Enter'){event.preventDefault();event.currentTarget.blur()}}}/>
+ </label>
+ </>}
 {endingStyle==='message' ? <label>最後に表示するメッセージ<textarea rows={2} maxLength={70} value={ending} onChange={e=>setEnding(e.target.value)} placeholder="ありがとう、たくさんの思い出"/></label> : null}
 </section><div className="editPageActions"><button onClick={()=>setEditPage('main')}>← 本編</button><button className="primary" onClick={()=>setEditPage('finish')}>次へ：完成・保存 →</button></div></>:null}{editPage==='finish'?<><h3>ムービーの長さ</h3><div className="mode"><label><input type="radio" checked={mode==='photo'} onChange={()=>setMode('photo')}/> 写真の表示時間を基準</label><label><input type="radio" checked={mode==='music'} onChange={()=>setMode('music')}/> 音楽の長さを基準</label></div>{mode==='photo'?<label>新しく追加する写真の初期表示時間：{duration}秒<input type="range" min="2" max="15" value={duration} onChange={e=>setDuration(Number(e.target.value))}/><button className="small" onClick={()=>setPhotos(p=>p.map(x=>({...x,duration})))}>全写真に適用</button></label>:<label>音楽の使用時間（秒）<input type="number" min="15" max="3600" value={musicSeconds} onChange={e=>setMusicSeconds(Math.max(15,Number(e.target.value)||15))}/></label>}<div className="summary">完成予定時間：約 {Math.floor(total/60)}分{Math.round(total%60)}秒（オープニング・エンディングを含む）</div><label>タイトル<input value={title} onChange={e=>setTitle(e.target.value)}/></label><section className="exportBox"><h3>🎬 動画を書き出す（試験機能）</h3>
 <p className="note">動画の元音声を残すか選べます。BGMと同時に流れる場合は音量にご注意ください。作成には動画の長さと同じ程度の時間がかかります。</p>
