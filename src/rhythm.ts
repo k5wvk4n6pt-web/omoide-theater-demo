@@ -1,4 +1,5 @@
 import {loadSong,type Song} from './musicCuts';
+import {readSwitchDelay} from './musicSwitchFade';
 
 export type BeatCount=1|4|8|16;
 export function readBeatCount(value:unknown):BeatCount{
@@ -12,7 +13,7 @@ export function sceneFadeSeconds(duration:number,rhythmFade?:number){
 
 type Accent={time:number;strength:number};
 type Rhythm={length:number;period:number;downbeat:number};
-type Track={start:number;page?:number;offset:number;rhythm?:Rhythm;beats?:BeatCount|null;shift?:number};
+type Track={start:number;page?:number;offset:number;rhythm?:Rhythm;beats?:BeatCount|null;shift?:number;startDelay?:number};
 
 export async function analyzeSong(song:Song):Promise<Rhythm>{
  const context=new OfflineAudioContext(1,1,22050);
@@ -117,7 +118,9 @@ export function alignPhotos(opening:number,videoOpening:boolean,scenes:Scene[],t
   const {period,downbeat,length}=track.rhythm;
   // Start on a bar line, then allow two or four full bars per photo.
   const spacing=period*Math.min(countBeats,4);
-  const origin=track.start-track.offset;
+  const delay=readSwitchDelay(track);
+  if(delay>0)time=Math.max(time,track.start+delay);
+  const origin=track.start+delay-track.offset;
   const loop=length===Infinity?0:Math.floor((time-origin)/length)*length;
   // Shift the photo beat grid, not the track's actual playback start.
   const shift=typeof track.shift==='number'&&Number.isFinite(track.shift)?Math.max(-2,Math.min(2,track.shift)):0;
