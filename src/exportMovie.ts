@@ -1,4 +1,4 @@
-import {switchFadeLevel} from './musicSwitchFade';
+import {readSwitchDelay,switchFadeLevel} from './musicSwitchFade';
 import {toneFilter, adjustPixels, type MediaTone} from './mediaTone';
 import {videoBgmLevel,defaultVideoFade,type VideoFade} from './videoBgm';
 import {sceneFadeSeconds} from './rhythm';
@@ -32,7 +32,7 @@ import type {AudioGainRange} from './audioVolume';
 import {prepareClip,type ClipFrame} from './exportClip';
 
 export type ExportPhoto=MediaTone&{pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;audioNormalized?:boolean;audioGainRange?:AudioGainRange;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
-export type ExportOptions={rhythmFade?:number;rhythmFades?:(number|undefined)[];photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingDuration?:number;endingDuration?:number;openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;musicCuts?:Cut[];voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{cuts?:Cut[];id:string;url:string;start:number;offset:number;volume:number;fade:number;fadeOut?:number;fadeIn?:number}[];pauseBgmDuringVideo?:boolean;videoFade?:VideoFade;onProgress:(p:number)=>void};
+export type ExportOptions={rhythmFade?:number;rhythmFades?:(number|undefined)[];photos:ExportPhoto[];durations:number[];title:string;ending:string;endingTransition?:EndingTransition;endingStyle?:'message'|'fuji_graduation'|'none'|'upload';openingDuration?:number;endingDuration?:number;openingMedia?:ExportPhoto|null;endingMedia?:ExportPhoto|null;sticker:string;curtainColor:string;opening:'curtain'|'sparkle'|'sakura'|'album'|'countdown'|'rainbow'|'fade'|'gold_light'|'floral_wedding'|'sakura_tunnel'|'balloon_party'|'starry_story'|'retro_cinema'|'fuji_graduation'|'none'|'upload';aspect:'wide'|'vertical'|'square';bgm:'none'|'gentle'|'bright'|'file';audioUrl?:string;musicCuts?:Cut[];voiceMix?:{context:AudioContext;buffer:AudioBuffer};volume:number;bgmStart?:number;bgmOffset?:number;musicSwitches?:{cuts?:Cut[];id:string;url:string;start:number;offset:number;volume:number;fade:number;fadeOut?:number;fadeIn?:number;startDelay?:number}[];pauseBgmDuringVideo?:boolean;videoFade?:VideoFade;onProgress:(p:number)=>void};
 const sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms));
 function loadImage(url:string){return new Promise<HTMLImageElement>((resolve,reject)=>{const img=new Image();img.onload=()=>resolve(img);img.onerror=()=>reject(new Error('写真を読み込めませんでした'));img.src=url})}
 function drawImage(ctx:CanvasRenderingContext2D,img:HTMLImageElement|ClipFrame|ImageBitmap,w:number,h:number,scale:number,shift:number,offsetY=0,cover=false){const iw=img instanceof HTMLVideoElement?img.videoWidth:img instanceof HTMLImageElement?img.naturalWidth:img.width,ih=img instanceof HTMLVideoElement?img.videoHeight:img instanceof HTMLImageElement?img.naturalHeight:img.height;if(!iw||!ih)return false;const ratio=(cover?Math.max:Math.min)(w/iw,h/ih);const dw=iw*ratio*scale,dh=ih*ratio*scale;ctx.drawImage(img,(w-dw)/2+shift,(h-dh)/2+offsetY,dw,dh);return true}
@@ -210,7 +210,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
     gain.gain.value=0;
     gain.connect(dest);
     const a=await musicPlayer(ac,gain,m.url,m.offset,m.cuts);
-    extraTracks.push({audio:a,gain,start:Math.max(0,m.start),end:next?Math.max(0,next.start):Infinity,volume:Math.max(0,Math.min(1,m.volume/100)),started:false})}
+    extraTracks.push({audio:a,gain,start:Math.max(0,m.start)+readSwitchDelay(m),end:next?Math.max(0,next.start):Infinity,volume:Math.max(0,Math.min(1,m.volume/100)),started:false})}
    await ac.resume();
    dest.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
   }
@@ -247,7 +247,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    const clip=o.photos[clipIndex];
    const switchFade=(o.musicSwitches??[]).reduce((level,m)=>Math.min(level,switchFadeLevel(elapsed,m.start,m)),1);
    const musicLevel=levelAt(elapsed-intro)*o.volume/100*switchFade;
-   if(extraTracks.length){for(const track of extraTracks){if(elapsed>=track.start&&!track.started){track.started=true;void track.audio.play().catch(()=>{})}if(elapsed>=track.end&&track.started){track.audio.pause()}const inRange=elapsed>=track.start&&elapsed<track.end;const target=inRange?track.volume*musicLevel:0;track.gain.gain.setTargetAtTime(target,ac!.currentTime,.025)}}
+   if(extraTracks.length){for(const track of extraTracks){if(elapsed>=track.start&&elapsed<track.end&&!track.started){track.started=true;void track.audio.play().catch(()=>{})}if(elapsed>=track.end&&track.started){track.audio.pause()}const inRange=elapsed>=track.start&&elapsed<track.end;const target=inRange?track.volume*musicLevel:0;track.gain.gain.setTargetAtTime(target,ac!.currentTime,.025)}}
    if(audio && !musicStarted && elapsed>=(o.bgmStart??0)){
     musicStarted=true;
     void audio.play().catch(()=>{});
