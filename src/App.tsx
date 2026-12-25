@@ -423,6 +423,7 @@ function syncAdjustedClipAudio(){
  const video=previewVideo.current;
  if(!video||!graph||!needsAdjustedClipAudio(graph.baseLevel,graph.normalized,graph.range,graph.output.gain.value)||!graph.clip?.buffer||graph.clip.url!==video.src||video.paused||video.seeking||video.readyState<2||video.ended||graph.context.state!=='running'||graph.source)return;
  if(video.currentTime>=graph.clip.buffer.duration)return;
+ video.muted=true;
  const source=graph.context.createBufferSource();
  source.buffer=graph.clip.buffer;
  source.connect(graph.gain);
@@ -430,7 +431,6 @@ function syncAdjustedClipAudio(){
   scheduleClipGain(graph.gain.gain,graph.baseLevel,graph.range,video.currentTime,now);
   source.start(now,video.currentTime);
  graph.source=source;
- video.muted=true;
 }
 function setPreviewClipVolume(volume:unknown,activate=false,normalized=false,audioRange?:AudioGainRange,outputLevel=1){
  const video=previewVideo.current;
@@ -439,6 +439,9 @@ function setPreviewClipVolume(volume:unknown,activate=false,normalized=false,aud
  const range=validAudioGainRange(audioRange);
   normalized=normalized||!!range;
   const adjusted=needsAdjustedClipAudio(level,normalized,range,outputLevel);
+  const reduced=outputLevel<1;
+  // iOS may ignore video.volume. Never let the native track bypass a reduced output gain.
+  if(reduced)video.muted=true;
   const audible=hasAudibleClipAudio(level,range)&&outputLevel>0;
   let graph=previewClipAudio.current;
  if(!graph&&activate&&adjusted){
@@ -471,13 +474,14 @@ function setPreviewClipVolume(volume:unknown,activate=false,normalized=false,aud
  }
  if(!adjusted||!graph||!video.src){
   stopAdjustedClipAudio();
-  video.muted=!audible;
+  video.muted=!audible||reduced;
   video.volume=Math.min(1,level*outputLevel);
+  if(adjusted&&activate&&!graph)setClipVolumeError('音量を調整した音声を準備できませんでした。再生をやり直してください。');
   return;
  }
  if(graph.clip?.url===video.src){syncAdjustedClipAudio();return graph.clip.ready;}
  stopAdjustedClipAudio();
- video.muted=!audible;
+ video.muted=!audible||reduced;
  video.volume=Math.min(1,level*outputLevel);
  setClipVolumeError('');
  const clip:{url:string;buffer?:AudioBuffer;ready?:Promise<void>}={url:video.src};
@@ -1047,15 +1051,22 @@ const current=photos[selected];
  }
 
  const voiceVideos=photos.filter(p=>p.kind==='video'&&p.keepAudio!==false);
- const defaultVoiceIds=voiceVideos.filter(p=>p.name.includes('メッセージ動画')&&clipGainValue(p.audioVolume)>0).map(p=>p.id);
+ // Include direct imports within the message section, not just submission filenames.
+ const isNamedMessage=(p:Photo)=>/(メッセージ動画|動画メッセージ|先生へのメッセージ)/.test([p.name,p.caption].filter(Boolean).join(' ').normalize('NFKC'));
+ const namedMessageStart=photos.findIndex(p=>isNamedMessage(p));
+ const firstMessageVideo=namedMessageStart<0?-1:photos.findIndex((p,i)=>i>=namedMessageStart&&p.kind==='video');
+ let messageSectionStart=firstMessageVideo;
+ while(messageSectionStart>0&&photos[messageSectionStart-1]?.kind==='video')messageSectionStart--;
+ const defaultVoiceIds=voiceVideos.filter(p=>hasAudibleClipAudio(clipGainValue(p.audioVolume),validAudioGainRange(p.audioGainRange))&&(isNamedMessage(p)||messageSectionStart<0||photos.indexOf(p)>=messageSectionStart)).map(p=>p.id);
  const chosenVoiceIds=new Set(normalizeIds??defaultVoiceIds);
  const voiceTargets=voiceVideos.filter(p=>!p.audioVolumeLocked&&chosenVoiceIds.has(p.id));
+ const appliedOutputPercents=[...new Set(voiceTargets.map(p=>Math.round(clipOutputGain(p.audioOutputVolume)*100)))];
  function applyMessageOutput(){
   if(!voiceTargets.length||normalizing||draftBusy||importing||playing||exporting||viewOnly)return;
   const ids=new Set(voiceTargets.map(p=>p.id));
   const changed=photos.filter(p=>ids.has(p.id)&&clipOutputGain(p.audioOutputVolume)!==messageOutputPercent/100);
   if(!changed.length){setNormalizeNotice('対象動画はすでにこの音量です。');return;}
-  previewVideo.current?.pause();stopMusic();
+  previewVideo.current?.pause();stopMusic();releaseClipContext();
   setUndoStack(stack=>[...stack.slice(-19),photos]);setRedoStack([]);
   setPhotos(photos.map(p=>ids.has(p.id)?{...p,audioOutputVolume:messageOutputPercent===100?undefined:messageOutputPercent}:p));
   setExportResult(null);
@@ -1515,9 +1526,15 @@ useEffect(()=>{
  const begin=()=>{
   video.defaultMuted=false;
   const normalized=!visibleCard&&activePhoto?.audioNormalized===true&&activePhoto.keepAudio!==false;
-  const ready=setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,false,normalized,activeAudioRange,activeAudioOutput);
-  const play=()=>{if(!active)return;cue();if((normalized||activeAudioRange||activeAudioOutput!==1)&&previewClipAudio.current?.clip?.url===video.src&&previewClipAudio.current.clip.buffer)video.muted=true;void video.play().catch(()=>{if(active)setPreviewVideoBlocked(true)})};
-  if((normalized||activeAudioRange||activeAudioOutput!==1)&&ready){video.pause();void ready.then(play);}
+  const ready=setPreviewClipVolume(visibleCard?undefined:activePhoto?.keepAudio===false?0:activePhoto?.audioVolume,true,normalized,activeAudioRange,activeAudioOutput);
+  const play=()=>{if(!active)return;cue();const graph=previewClipAudio.current;if(activeAudioOutput<1){
+   video.muted=true;
+   if(!graph||graph.clip?.url!==video.src||!graph.clip.buffer||graph.context.state!=='running'){
+    setClipVolumeError('調整後の音声を準備できませんでした。「ここから再生」を押し直してください。');setPreviewVideoBlocked(true);return;
+   }
+  }else if((normalized||activeAudioRange)&&graph?.clip?.url===video.src&&graph.clip.buffer)video.muted=true;
+  void video.play().catch(()=>{if(active)setPreviewVideoBlocked(true)})};
+  if((normalized||activeAudioRange||activeAudioOutput!==1)&&ready){video.pause();const ctx=previewClipAudio.current?.context;const resume=ctx&&ctx.state!=='running'?ctx.resume():Promise.resolve();void Promise.all([ready,resume]).then(play).catch(()=>{if(active){setClipVolumeError('調整後の音声を再生できませんでした。');setPreviewVideoBlocked(true)}});}
   else play();
  };
  if(delay>0){
@@ -2253,15 +2270,16 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  <label>仕上げ音量：{messageOutputPercent}%<input type="range" min="10" max="100" step="5" value={messageOutputPercent} disabled={normalizing||draftBusy||playing||exporting} onChange={e=>setMessageOutputPercent(Number(e.currentTarget.value))}/></label>
  <p className="note">音量を揃えた状態のまま、選択中の動画全体を小さくします。100%で元の仕上げ音量に戻ります。</p>
  <button type="button" className="primary" disabled={normalizing||draftBusy||importing||playing||exporting||!voiceTargets.length} onClick={applyMessageOutput}>仕上げ音量を一括変更（{voiceTargets.length}本）</button>
+ <p className="note" role="status">適用済みの仕上げ音量：{!voiceTargets.length?'対象なし':appliedOutputPercents.length===1?appliedOutputPercents[0]+'%（'+voiceTargets.length+'本）':'混在（'+voiceTargets.length+'本）'}　※音量固定の動画を除く</p>
  <p className="note">声の聞こえやすさを基準に音量を揃え、大きな瞬間音は圧縮します。BGMとその他の素材、音量を固定した動画は変わりません。</p>
  <button type="button" className="primary" disabled={normalizing||draftBusy||importing||playing||exporting||!voiceTargets.length} onClick={()=>void normalizeMessageVideos()}>{normalizing?'音量を解析中…':'音量を自動で揃える（'+voiceTargets.length+'本）'}</button>
  <details>
   <summary>対象動画を確認・変更（{voiceTargets.length}本）</summary>
-  <div className="actions"><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds(null);setNormalizeNotice('')}}>提出メッセージ動画を選択</button><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds([]);setNormalizeNotice('')}}>選択を解除</button></div>
+  <div className="actions"><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds(null);setNormalizeNotice('')}}>メッセージ動画を選択</button><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds(voiceVideos.filter(p=>!p.audioVolumeLocked).map(p=>p.id));setNormalizeNotice('')}}>すべての音声付き動画を選択</button><button type="button" disabled={normalizing} onClick={()=>{setNormalizeIds([]);setNormalizeNotice('')}}>選択を解除</button></div>
   <div style={{maxHeight:240,overflowY:'auto'}}>
    {voiceVideos.map(p=><label key={p.id} style={{display:"flex",alignItems:"center",gap:8,overflowWrap:"anywhere"}}><input type="checkbox" style={{width:"auto",flexShrink:0}} disabled={normalizing||p.audioVolumeLocked===true} checked={!p.audioVolumeLocked&&chosenVoiceIds.has(p.id)} onChange={e=>{setNormalizeNotice('');setNormalizeIds([...voiceTargets.filter(x=>x.id!==p.id).map(x=>x.id),...(e.currentTarget.checked?[p.id]:[])])}}/><span>{photos.indexOf(p)+1}番　{p.submitterName??p.name}（{Math.round(clipGainValue(p.audioVolume)*100)}%）{clipOutputGain(p.audioOutputVolume)!==1?'・仕上げ '+Math.round(clipOutputGain(p.audioOutputVolume)*100)+'%':''}{p.audioVolumeLocked?' 🔒 音量固定':''}</span></label>)}
   </div>
-  <p className="note">直接追加したメッセージ動画は、ここでチェックを付けてください。</p>
+  <p className="note">対象外の動画がある場合は、ここでチェックを変更してください。</p>
  </details>
  {normalizeNotice&&<p className="note" role="status">{normalizeNotice}</p>}
  </details>}
