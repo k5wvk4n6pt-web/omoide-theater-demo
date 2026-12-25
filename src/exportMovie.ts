@@ -28,7 +28,7 @@ import type {EndingTransition} from './endingTransition';
 import {PAGE_TURN_SECONDS,pageTurnVideoLead} from './pageTurn';
 import {nameplateArtwork,nameplateWidth,nameplateRatio,drawNameplateArtwork,drawNameplateText} from './nameplate';
 import type {Nameplate} from './nameplate';
-import type {AudioGainRange} from './audioVolume';
+import {bgmGainValue,bgmTrackGainValue,createBgmDynamics,type AudioGainRange} from './audioVolume';
 import {prepareClip,type ClipFrame} from './exportClip';
 
 export type ExportPhoto=MediaTone&{pauseBgm?:boolean;nameplate?:Nameplate;subtitles?:{id:string;text:string;start:number;end:number}[];subtitleColor?:string;subtitleSize?:number;subtitleOutline?:string;trimStart?:number;sourceDuration?:number;keepAudio?:boolean;audioVolume?:number;audioNormalized?:boolean;audioGainRange?:AudioGainRange;kind?:'image'|'video';url:string;duration:number;effect:'fade'|'zoom'|'slide'|'page'|'heart'|'curtain'|'none'|'wipe'|'slideUp'|'circle'|'blinds'|'flash'|'blur'|'mosaic'|'random';sticker?:string;caption?:string;zoom?:number;offsetX?:number;offsetY?:number;captionX?:number;captionY?:number;captionFont?:string;captionColor?:string;captionSize?:number;captionWeight?:number;captionOutline?:boolean;captionOutlineColor?:string;captionBackground?:boolean;captionMotion?:'none'|'fade'|'rise'|'slide'};
@@ -201,16 +201,17 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
     voiceSource.connect(dest);
    }
    destination=dest;
-   if(o.bgm!=='none'&&o.volume>0){const gain=ac.createGain();bgmGain=gain;gain.gain.value=0;gain.connect(dest);
+   const dynamics=createBgmDynamics(ac);dynamics.limiter.connect(dest);
+   if(o.bgm!=='none'&&o.volume>0){const gain=ac.createGain();bgmGain=gain;gain.gain.value=0;gain.connect(dynamics.compressor);
    if(o.bgm==='file'&&o.audioUrl){audio=await musicPlayer(ac,gain,o.audioUrl,o.bgmOffset??0,o.musicCuts);await ac.resume()}
    else if(o.bgm!=='file'){await ac.resume();const notes=o.bgm==='gentle'?[261.63,329.63,392,523.25,392,329.63,293.66,349.23]:[392,493.88,587.33,783.99,659.25,587.33,493.88,523.25];let i=0;const play=()=>{if(!ac||ac.state==='closed')return;const oscillator=ac.createOscillator(),envelope=ac.createGain(),now=ac.currentTime;oscillator.type=o.bgm==='gentle'?'sine':'triangle';oscillator.frequency.value=notes[i++%notes.length];envelope.gain.setValueAtTime(.0001,now);envelope.gain.exponentialRampToValueAtTime(.10,now+.12);envelope.gain.exponentialRampToValueAtTime(.0001,now+1.1);oscillator.connect(envelope);envelope.connect(gain);oscillator.start(now);oscillator.stop(now+1.12)};play();interval=window.setInterval(play,o.bgm==='gentle'?1300:850)}
    }
    for(const [i,m] of (o.musicSwitches??[]).entries()){const next=o.musicSwitches?.[i+1];
     const gain=ac.createGain();
     gain.gain.value=0;
-    gain.connect(dest);
+    gain.connect(dynamics.compressor);
     const a=await musicPlayer(ac,gain,m.url,m.offset,m.cuts);
-    extraTracks.push({audio:a,gain,start:Math.max(0,m.start)+readSwitchDelay(m),end:next?Math.max(0,next.start):Infinity,volume:Math.max(0,Math.min(1,m.volume/100)),started:false})}
+    extraTracks.push({audio:a,gain,start:Math.max(0,m.start)+readSwitchDelay(m),end:next?Math.max(0,next.start):Infinity,volume:bgmTrackGainValue(m.volume,o.volume),started:false})}
    await ac.resume();
    dest.stream.getAudioTracks().forEach(track=>stream.addTrack(track));
   }
@@ -246,7 +247,7 @@ export async function exportMovie(o:ExportOptions):Promise<{blob:Blob;extension:
    let pos=elapsed-intro,clipIndex=0;while(clipIndex<o.durations.length-1&&pos>=sceneDurations[clipIndex]){pos-=sceneDurations[clipIndex];clipIndex++}
    const clip=o.photos[clipIndex];
    const switchFade=(o.musicSwitches??[]).reduce((level,m)=>Math.min(level,switchFadeLevel(elapsed,m.start,m)),1);
-   const musicLevel=levelAt(elapsed-intro)*o.volume/100*switchFade;
+   const musicLevel=levelAt(elapsed-intro)*bgmGainValue(o.volume)*switchFade;
    if(extraTracks.length){for(const track of extraTracks){if(elapsed>=track.start&&elapsed<track.end&&!track.started){track.started=true;void track.audio.play().catch(()=>{})}if(elapsed>=track.end&&track.started){track.audio.pause()}const inRange=elapsed>=track.start&&elapsed<track.end;const target=inRange?track.volume*musicLevel:0;track.gain.gain.setTargetAtTime(target,ac!.currentTime,.025)}}
    if(audio && !musicStarted && elapsed>=(o.bgmStart??0)){
     musicStarted=true;

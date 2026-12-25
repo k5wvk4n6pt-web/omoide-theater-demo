@@ -13,7 +13,7 @@ import {nameplateArtwork,nameplateWidth,nameplateRatio,nameplateCanvasWidth,name
 import type {Nameplate} from './nameplate';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {ChangeEvent,CSSProperties} from 'react';
-import {clipGainValue,MAX_CLIP_VOLUME,MAX_NORMALIZED_CLIP_VOLUME,MAX_LOCKED_CLIP_VOLUME,normalizedClipVolume,createVoiceDynamics,measureClipVolumeChange,validAudioGainRange,hasAudibleClipAudio,needsAdjustedClipAudio,scheduleClipGain,type AudioGainRange} from './audioVolume';
+import {MAX_BGM_VOLUME,readBgmVolume,bgmGainValue,bgmTrackGainValue,createBgmDynamics,clipGainValue,MAX_CLIP_VOLUME,MAX_NORMALIZED_CLIP_VOLUME,MAX_LOCKED_CLIP_VOLUME,normalizedClipVolume,createVoiceDynamics,measureClipVolumeChange,validAudioGainRange,hasAudibleClipAudio,needsAdjustedClipAudio,scheduleClipGain,type AudioGainRange} from './audioVolume';
 import {AudioRangeEditor} from './AudioRangeEditor';
 import {decodeVideoAudio,mixVideoAudio} from './mixVideoAudio';
 import type {VoiceMixClip,VoiceMixMode} from './mixVideoAudio';
@@ -609,12 +609,12 @@ const photoStrip=useRef<HTMLDivElement>(null);
 useEffect(()=>{photosRef.current=photos},[photos]);
 useEffect(()=>()=>{photosRef.current.forEach(p=>URL.revokeObjectURL(p.url))},[]);
 useEffect(()=>()=>{if(audioFile)URL.revokeObjectURL(audioFile.url)},[audioFile?.url]);
-useEffect(()=>{if(bgmMaster.current)bgmMaster.current.gain.value=previewBgmLevel.current*volume/100},[volume]);
+useEffect(()=>{if(bgmMaster.current)bgmMaster.current.gain.value=previewBgmLevel.current*bgmGainValue(volume)},[volume]);
 useEffect(()=>{
  const active=activeSwitchGain.current;
  const track=active&&musicSwitches.find(m=>m.id===active.id);
- if(active&&track)active.node.gain.value=track.volume/100;
-},[musicSwitches]);
+ if(active&&track)active.node.gain.value=bgmTrackGainValue(track.volume,volume);
+},[musicSwitches,volume]);
 const openingClip=opening==='upload'?openingMedia:null;
 const endingClip=endingStyle==='upload'?endingMedia:null;
 const [syncRhythm,setSyncRhythm]=useState(false);
@@ -1326,8 +1326,9 @@ function previewAudioContext(){
  releaseMusicContext();
  const ctx=new AudioContext();
  const master=ctx.createGain();
- master.gain.value=previewBgmLevel.current*volume/100;
- master.connect(ctx.destination);
+ master.gain.value=previewBgmLevel.current*bgmGainValue(volume);
+ const dynamics=createBgmDynamics(ctx);
+ master.connect(dynamics.compressor);dynamics.limiter.connect(ctx.destination);
  soundCtx.current=ctx;
  watchAudio(ctx);
  bgmMaster.current=master;
@@ -1392,7 +1393,7 @@ async function playPreviewAudio(url:string,offset:number,track?:MusicSwitch,prev
   };
   if(track){
    const gain=ctx.createGain();
-   gain.gain.value=track.volume/100;
+   gain.gain.value=bgmTrackGainValue(track.volume,volume);
    source.connect(gain);
    if(fadeElapsed!==undefined&&!preview){
     // Fade the new source on its own audio clock, not the photo/timer clock.
@@ -1466,7 +1467,7 @@ function playMusic(elapsed=0){
 function syncPreviewBgm(level:number){
  previewBgmLevel.current=level;
  const master=bgmMaster.current;
- if(master)master.gain.value=level*volume/100;
+ if(master)master.gain.value=level*bgmGainValue(volume);
 }
 useEffect(()=>{
  const video=previewVideo.current;
@@ -1691,7 +1692,7 @@ function applyStoredProject(draft:StoredProject,targetId:string|null,source:'loc
   setBeatCount(readBeatCount(v.photoBeats??(v.beatCount===1?1:8)));
   setOpeningDuration(typeof v.openingDuration==="number" && v.openingDuration>=1 && v.openingDuration<=30 ? v.openingDuration : 6);
   setEndingDuration(readEndingDuration(v.endingDuration));
-  setTitle(v.title as string);setEnding(v.ending as string);setEndingTransition(readEndingTransition(v.endingTransition));setEndingStyle(v.endingStyle==='fuji_graduation'||v.endingStyle==='none'||v.endingStyle==='upload'?v.endingStyle:'message');setSticker(v.sticker as string);setCurtainColor((v.curtainColor as typeof curtainColor)||'red');setOpening((v.opening as typeof opening)||(v.theme==='theater'?'curtain':'fade'));setMode(v.mode as typeof mode);setMusicSeconds(v.musicSeconds as number);setDuration(v.duration as number);setAspect(v.aspect as typeof aspect);setBgm(v.bgm as typeof bgm);setVolume(v.volume as number);setBgmStart(Math.max(0,Number(v.bgmStart)||0));setBgmOffset(Math.max(0,Number(v.bgmOffset)||0));setPauseBgmDuringVideo(v.pauseBgmDuringVideo!==false);setVideoFade(readVideoFade(v.videoFade));
+  setTitle(v.title as string);setEnding(v.ending as string);setEndingTransition(readEndingTransition(v.endingTransition));setEndingStyle(v.endingStyle==='fuji_graduation'||v.endingStyle==='none'||v.endingStyle==='upload'?v.endingStyle:'message');setSticker(v.sticker as string);setCurtainColor((v.curtainColor as typeof curtainColor)||'red');setOpening((v.opening as typeof opening)||(v.theme==='theater'?'curtain':'fade'));setMode(v.mode as typeof mode);setMusicSeconds(v.musicSeconds as number);setDuration(v.duration as number);setAspect(v.aspect as typeof aspect);setBgm(v.bgm as typeof bgm);setVolume(readBgmVolume(v.volume,65));setBgmStart(Math.max(0,Number(v.bgmStart)||0));setBgmOffset(Math.max(0,Number(v.bgmOffset)||0));setPauseBgmDuringVideo(v.pauseBgmDuringVideo!==false);setVideoFade(readVideoFade(v.videoFade));
   function restoreCard(side:CardSide):CardMedia|null{
    const id=cardFileId(side);
    const meta=Array.isArray(v.cardMedia)?v.cardMedia.find(item=>item?.id===id):null;
@@ -1706,7 +1707,7 @@ function applyStoredProject(draft:StoredProject,targetId:string|null,source:'loc
   setAudioFile(restoredAudio);
   setMusicSwitches((Array.isArray(v.musicSwitches)?v.musicSwitches:[]).map((m:MusicSwitch)=>{
    const item=draft.switchFiles?.find(x=>x.id===m.id);
-   return {...m,cuts:readCuts(m.cuts,m.seconds),url:m.reuseMain&&restoredAudio?restoredAudio.url:item?restoreUrl(item.blob):''};
+   return {...m,volume:readBgmVolume(m.volume),cuts:readCuts(m.cuts,m.seconds),url:m.reuseMain&&restoredAudio?restoredAudio.url:item?restoreUrl(item.blob):''};
   }).filter((m:MusicSwitch)=>m.url));
   setProjectId(targetId);setStep('edit');setImportNotice('');
 }
@@ -2334,7 +2335,7 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
 {bgm==='file'&&audioFile?cutEditor(audioFile):null}
 <label>BGMを動画の何秒目から流す？：{bgmStart}秒<input type="range" min="0" max={Math.max(0,Math.ceil(total))} step="1" value={Math.min(bgmStart,Math.ceil(total))} onChange={e=>setBgmStart(Number(e.target.value))}/><input type="number" min="0" max={Math.ceil(total)} value={bgmStart} onChange={e=>setBgmStart(Math.max(0,Math.min(Math.ceil(total),Number(e.target.value)||0)))}/></label>
 {bgm==='file'&&audioFile?<label>曲のどの位置から使う？：{bgmOffset}秒<input type="range" min="0" max={Math.max(0,Math.floor(remaining(audioFile.seconds,audioFile.cuts))-1)} step="1" value={Math.min(bgmOffset,Math.max(0,Math.floor(remaining(audioFile.seconds,audioFile.cuts))-1))} onChange={e=>setBgmOffset(Number(e.target.value))}/><input type="number" min="0" max={Math.max(0,Math.floor(remaining(audioFile.seconds,audioFile.cuts))-1)} value={bgmOffset} onChange={e=>setBgmOffset(Math.max(0,Math.min(Math.max(0,Math.floor(remaining(audioFile.seconds,audioFile.cuts))-1),Number(e.target.value)||0)))}/></label>:null}
-<div className="musicSwitchEditor"><h3>🎶 曲を途中で切り替える</h3><p className="note">追加した曲の開始位置は、写真・動画または秒数で変更できます。</p><button disabled={musicLoading||draftBusy} onClick={()=>switchInput.current?.click()}>＋ 切り替えるBGMを追加</button>{orderedSwitches.map((m,i)=><div className="musicSwitchCard" key={m.id}><strong>曲{i+2}：{m.name}</strong>{cutEditor(m,m)}<label className="inlineOption"><input type="checkbox" checked={trackRhythm(m)} onChange={e=>{const enabled=e.target.checked;stopMusic();setPlaying(false);setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,syncRhythm:enabled}:x))}}/> この曲のリズムに合わせる</label>{trackRhythm(m)&&<><label>この曲の写真切り替え間隔<select value={m.photoBeats??beatCount} onChange={e=>{const count=readBeatCount(Number(e.target.value));stopMusic();setPlaying(false);setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,photoBeats:count}:x))}}><option value="16">16拍ごと（ゆっくり）</option><option value="8">8拍ごと（標準）</option><option value="4">4拍ごと</option><option value="1">1拍ごと</option></select></label><label>写真が切り替わる拍の位置<select value={m.rhythmShift??0} onChange={e=>{const shift=Number(e.target.value);stopMusic();setPlaying(false);setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,rhythmShift:shift}:x))}}>{[0,-.25,.25,-.5,.5,-1,1,-1.5,1.5,-2,2].map(shift=><option key={shift} value={shift}>{shift===0?'自動（補正なし）':Math.abs(shift)+'拍'+(shift<0?'早める':'遅らせる')}</option>)}</select></label><small>裏拍にずれるときは半拍ずらして確認してください。BGMの開始位置は変わりません。</small></>}<label>切り替え位置<select value={m.anchor} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,anchor:e.target.value as 'time'|'photo'}:x))}><option value="time">秒数で指定</option><option value="photo">写真・動画から指定</option></select></label>{m.anchor==='time'?<label>動画の何秒目？<input type="number" min="0" max={Math.ceil(total)} step="0.1" value={m.start} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,start:Math.max(0,Number(e.target.value)||0)}:x))}/></label>:<label>切り替える写真・動画<select value={m.photoId||photos[0]?.id||''} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,photoId:e.target.value}:x))}>{photos.map((p,j)=><option key={p.id} value={p.id}>{j+1}. {p.name}</option>)}</select></label>}<ShortTimingControl label="BGM開始までの無音時間" value={readSwitchDelay(m)} disabled={playing} onChange={startDelay=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,startDelay}:x))}/><label>曲の再生開始（秒）<DecimalTimingInput value={m.offset} min={0} max={remaining(m.seconds,m.cuts)||3600} onCommit={offset=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,offset}:x))}/></label><label>音量 {m.volume}%<input type="range" min="0" max="100" value={m.volume} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,volume:Number(e.target.value)}:x))}/></label><ShortTimingControl label="前の曲のフェードアウト" value={readSwitchFade(m,'out')} disabled={playing} onChange={fadeOut=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,fadeOut}:x))}/><ShortTimingControl label="次の曲のフェードイン" value={readSwitchFade(m,'in')} disabled={playing} onChange={fadeIn=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,fadeIn}:x))}/><button onClick={()=>setMusicSwitches(v=>v.filter(x=>x.id!==m.id))}>この曲を削除</button></div>)}</div>
+<div className="musicSwitchEditor"><h3>🎶 曲を途中で切り替える</h3><p className="note">追加した曲の開始位置は、写真・動画または秒数で変更できます。</p><button disabled={musicLoading||draftBusy} onClick={()=>switchInput.current?.click()}>＋ 切り替えるBGMを追加</button>{orderedSwitches.map((m,i)=><div className="musicSwitchCard" key={m.id}><strong>曲{i+2}：{m.name}</strong>{cutEditor(m,m)}<label className="inlineOption"><input type="checkbox" checked={trackRhythm(m)} onChange={e=>{const enabled=e.target.checked;stopMusic();setPlaying(false);setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,syncRhythm:enabled}:x))}}/> この曲のリズムに合わせる</label>{trackRhythm(m)&&<><label>この曲の写真切り替え間隔<select value={m.photoBeats??beatCount} onChange={e=>{const count=readBeatCount(Number(e.target.value));stopMusic();setPlaying(false);setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,photoBeats:count}:x))}}><option value="16">16拍ごと（ゆっくり）</option><option value="8">8拍ごと（標準）</option><option value="4">4拍ごと</option><option value="1">1拍ごと</option></select></label><label>写真が切り替わる拍の位置<select value={m.rhythmShift??0} onChange={e=>{const shift=Number(e.target.value);stopMusic();setPlaying(false);setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,rhythmShift:shift}:x))}}>{[0,-.25,.25,-.5,.5,-1,1,-1.5,1.5,-2,2].map(shift=><option key={shift} value={shift}>{shift===0?'自動（補正なし）':Math.abs(shift)+'拍'+(shift<0?'早める':'遅らせる')}</option>)}</select></label><small>裏拍にずれるときは半拍ずらして確認してください。BGMの開始位置は変わりません。</small></>}<label>切り替え位置<select value={m.anchor} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,anchor:e.target.value as 'time'|'photo'}:x))}><option value="time">秒数で指定</option><option value="photo">写真・動画から指定</option></select></label>{m.anchor==='time'?<label>動画の何秒目？<input type="number" min="0" max={Math.ceil(total)} step="0.1" value={m.start} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,start:Math.max(0,Number(e.target.value)||0)}:x))}/></label>:<label>切り替える写真・動画<select value={m.photoId||photos[0]?.id||''} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,photoId:e.target.value}:x))}>{photos.map((p,j)=><option key={p.id} value={p.id}>{j+1}. {p.name}</option>)}</select></label>}<ShortTimingControl label="BGM開始までの無音時間" value={readSwitchDelay(m)} disabled={playing} onChange={startDelay=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,startDelay}:x))}/><label>曲の再生開始（秒）<DecimalTimingInput value={m.offset} min={0} max={remaining(m.seconds,m.cuts)||3600} onCommit={offset=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,offset}:x))}/></label><label>音量 {m.volume}%<input type="range" min="0" max={MAX_BGM_VOLUME} value={m.volume} onChange={e=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,volume:Number(e.target.value)}:x))}/></label><ShortTimingControl label="前の曲のフェードアウト" value={readSwitchFade(m,'out')} disabled={playing} onChange={fadeOut=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,fadeOut}:x))}/><ShortTimingControl label="次の曲のフェードイン" value={readSwitchFade(m,'in')} disabled={playing} onChange={fadeIn=>setMusicSwitches(v=>v.map(x=>x.id===m.id?{...x,fadeIn}:x))}/><button onClick={()=>setMusicSwitches(v=>v.filter(x=>x.id!==m.id))}>この曲を削除</button></div>)}</div>
 <label className="inlineOption"><input type="checkbox" checked={pauseBgmDuringVideo} onChange={e=>setPauseBgmDuringVideo(e.target.checked)}/> 動画の再生中はBGMを止める</label>
 {pauseBgmDuringVideo&&<div className="musicSwitchEditor">
  <label>動画前のフェードアウト：{videoFade.out}秒
@@ -2345,7 +2346,8 @@ return <main className={step==='home'?'theaterHome':'theaterEditor'}>
  </label>
  <p className="note">動画が続く間はBGMを止めます。0秒で瞬時に切り替わります。</p>
 </div>}
-<label>BGM音量：{volume}%<input type="range" min="0" max="100" step="5" value={volume} onChange={e=>setVolume(Number(e.target.value))}/></label>
+<label>BGM音量：{volume}%<input type="range" min="0" max={MAX_BGM_VOLUME} step="5" value={volume} onChange={e=>setVolume(Number(e.target.value))}/></label>
+<p className="note">100%を超えると増幅します。曲ごとの音量と全体音量を合わせた増幅は最大300%です。音割れを抑える処理を自動で行います。</p>
 {musicError?<p className="musicError" role="alert">{musicError}</p>:null}
 <p className="note">アプリ内の音は動作確認用の簡易音源です。正式なBGM曲は後から追加します。Apple Musicなど保護された配信曲は取り込めません。</p>
 </section>

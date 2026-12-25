@@ -125,3 +125,36 @@ export async function measureClipVolumeChange(audio:AudioBuffer,start:number,dur
  const original=db(audio,start,seconds),adjusted=db(output,0,seconds);
  return {original,adjusted,delta:adjusted-original};
 }
+
+export const MAX_BGM_VOLUME=300;
+export function readBgmVolume(value:unknown,fallback=100):number{
+ return typeof value==='number'&&Number.isFinite(value)?Math.min(MAX_BGM_VOLUME,Math.max(0,value)):fallback;
+}
+export function bgmGainValue(percent:number):number{
+ return readBgmVolume(percent)/100;
+}
+// The overall and track controls multiply, but their combined boost stays <= 300%.
+export function bgmTrackGainValue(percent:number,overall:number):number{
+ const master=bgmGainValue(overall);
+ return Math.min(bgmGainValue(percent),master>0?MAX_BGM_VOLUME/100/master:MAX_BGM_VOLUME/100);
+}
+export function createBgmDynamics(context:BaseAudioContext){
+ const compressor=context.createDynamicsCompressor();
+ compressor.threshold.value=-3;
+ compressor.knee.value=3;
+ compressor.ratio.value=20;
+ compressor.attack.value=.003;
+ compressor.release.value=.12;
+ // A gentle peak ceiling is a final safeguard, independent of voice processing.
+ const limiter=context.createWaveShaper();
+ const curve=new Float32Array(4097);
+ for(let i=0;i<curve.length;i++){
+  const x=2*i/(curve.length-1)-1;
+  const a=Math.abs(x);
+  curve[i]=Math.sign(x)*(a<=.88?a:.88+.09*(1-Math.exp(-(a-.88)/.09)));
+ }
+ limiter.curve=curve;
+ limiter.oversample='2x';
+ compressor.connect(limiter);
+ return {compressor,limiter};
+}
