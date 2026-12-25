@@ -19,8 +19,11 @@ export function validAudioGainRange(value:unknown):AudioGainRange|undefined {
 export function hasAudibleClipAudio(base:number,range?:AudioGainRange){
  return base>0||!!range&&range.volume>0;
 }
-export function needsAdjustedClipAudio(base:number,normalized:boolean,range?:AudioGainRange){
- return hasAudibleClipAudio(base,range)&&(normalized||!!range||base!==1);
+export function clipOutputGain(percent:unknown):number{
+ return typeof percent==='number'&&Number.isFinite(percent)?Math.max(0,Math.min(100,percent))/100:1;
+}
+export function needsAdjustedClipAudio(base:number,normalized:boolean,range?:AudioGainRange,output=1){
+ return hasAudibleClipAudio(base,range)&&(normalized||!!range||base!==1||output!==1);
 }
 export function scheduleClipGain(param:AudioParam,base:number,range:AudioGainRange|undefined,sourceTime:number,now:number){
  param.cancelScheduledValues(now);
@@ -100,7 +103,7 @@ export function createVoiceDynamics(context:BaseAudioContext){
 }
 
 // Measure the same gain and peak protection as playback, without changing the clip.
-export async function measureClipVolumeChange(audio:AudioBuffer,start:number,duration:number,gainValue:number,normalized:boolean,range?:AudioGainRange){
+export async function measureClipVolumeChange(audio:AudioBuffer,start:number,duration:number,gainValue:number,normalized:boolean,range?:AudioGainRange,outputLevel=1){
  const seconds=Math.min(30,duration,audio.duration-start);
  if(!Number.isFinite(seconds)||seconds<=0)throw Error('No audio range');
  const rate=audio.sampleRate;
@@ -108,8 +111,9 @@ export async function measureClipVolumeChange(audio:AudioBuffer,start:number,dur
  const offline=new OfflineAudioContext(channels,Math.max(1,Math.floor(seconds*rate)),rate);
  const source=offline.createBufferSource();source.buffer=audio;
  const gain=offline.createGain();scheduleClipGain(gain.gain,gainValue,range,start,0);source.connect(gain);
- if(normalized||range){const dynamics=createVoiceDynamics(offline);gain.connect(dynamics.compressor);dynamics.limiter.connect(offline.destination);}
- else gain.connect(offline.destination);
+ const outputGain=offline.createGain();outputGain.gain.value=outputLevel;outputGain.connect(offline.destination);
+ if(normalized||range){const dynamics=createVoiceDynamics(offline);gain.connect(dynamics.compressor);dynamics.limiter.connect(outputGain);}
+ else gain.connect(outputGain);
  source.start(0,start,seconds);
  const output=await offline.startRendering();
  function db(buffer:AudioBuffer,offset:number,length:number){
