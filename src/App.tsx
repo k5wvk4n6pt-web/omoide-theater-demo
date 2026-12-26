@@ -2145,7 +2145,6 @@ if(viewOnly){
    <div className="actions"><button type="button" onClick={()=>{setPlaying(false);stopMusic();setRetryShare(n=>n+1)}} disabled={draftBusy}>最新版を読み込む</button></div>
    <p className="note">園児の写真・動画を含むため、リンクや映像をクラス外に共有しないでください。</p>
   </section>
- <PageTopButton/>
  </main>;
 }
 return <main className={step==='home'?'theaterHome':'theaterEditor'}>
